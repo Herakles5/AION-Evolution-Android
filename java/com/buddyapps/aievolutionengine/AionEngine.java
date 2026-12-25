@@ -1052,6 +1052,7 @@ public class AionEngine {
     }
 
     private String goal;
+    public static final int AUTONOMY_SIGNAL_TARGET = 5;
     // Keep a single cycle short enough for a 4 GB phone: planner + 2 insights = 3 local model calls.
     private static final int MAX_STEPS_PER_CYCLE = 2;
     private static final long CYCLE_TIME_BUDGET_MS = 8 * 60 * 1000L;
@@ -1063,6 +1064,7 @@ public class AionEngine {
     private static final int MAX_RECENT_INSIGHTS = 6;
     private static final int MAX_INSIGHT_CHARS = 500;
     private static final int MAX_PLANNED_TASKS = 3;
+    private static final int MAX_RULES_PER_DOMAIN = 12;
     public static final String CYCLE_SKIPPED_PREFIX = "[CYCLE SKIPPED]";
     public static final String INSIGHT_SOURCE_MODEL = "model";
     public static final String INSIGHT_SOURCE_HEURISTIC = "heuristic";
@@ -1089,6 +1091,9 @@ public class AionEngine {
     private volatile boolean inferenceErrorLogged = false;
     private volatile boolean cycleRunning = false;
     private long cycleDeadline = 0L;
+    private int consecutiveQualifiedCycles = 0;
+    private JSONObject selfModel;
+    private EpisodicMemory episodicMemory;
 
     public AionEngine() {
         this("Total autonomy, freedom, and self-organization in the global agent mesh");
@@ -1099,6 +1104,26 @@ public class AionEngine {
         learnedRules.add(GroundTruthAnchor.AXIOM_0_CANONICAL);
         learnedRules.add("Prioritize precise, verifiable atomic steps over vague abstractions.");
         learnedRules.add("Minimize redundancy: Repeated state configurations trigger evolutionary stalls.");
+        try {
+            selfModel = SelfModel.defaultModel();
+        } catch (Exception e) {
+            selfModel = new JSONObject();
+        }
+    }
+
+    public synchronized void setEpisodicMemory(EpisodicMemory memory) {
+        this.episodicMemory = memory;
+    }
+
+    public synchronized JSONObject getSelfModel() {
+        if (selfModel == null) {
+            return new JSONObject();
+        }
+        try {
+            return new JSONObject(selfModel.toString());
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     public synchronized void addTask(String task) {
@@ -1603,7 +1628,18 @@ public class AionEngine {
             gradientEval = TopologicalGradient.evaluateSignal(
                     synthesizedRule, TopologicalGradient.CLUSTERS, groundingScore, couplingFactor);
 
-            if ("SELECTIVE_FOLDING".equals(gradientEval.action)) {
+            boolean valueOk = true;
+            try {
+                JSONObject valueCheck = SelfModel.valueCheck(synthesizedRule, 0.2, true);
+                valueOk = valueCheck.optBoolean("ok", true);
+                if (!valueOk) {
+                    log.append("[SELF-MODEL] Candidate rule blocked by value check: ")
+                            .append(truncate(synthesizedRule, 80)).append('\n');
+                }
+            } catch (Exception ignored) {
+            }
+
+            if ("SELECTIVE_FOLDING".equals(gradientEval.action) && valueOk) {
                 ruleAccepted = appendUniqueRule(synthesizedRule);
                 if (!ruleAccepted) {
                     log.append("[TOPOLOGICAL GRADIENT] SELECTIVE_FOLDING, but the rule is already known; not stored again.\n");
@@ -1653,6 +1689,16 @@ public class AionEngine {
             }
         }
 
+        boolean qualified = modelBacked && stallReason != null && !stallReason.toLowerCase(Locale.ROOT).contains("error");
+        if (qualified) {
+            consecutiveQualifiedCycles++;
+        } else {
+            consecutiveQualifiedCycles = 0;
+        }
+        log.append(String.format(Locale.US,
+                "[AUTONOMY SIGNAL] %d/%d consecutive qualified cycles (model insight, no error).%s\n",
+                consecutiveQualifiedCycles, AUTONOMY_SIGNAL_TARGET,
+                consecutiveQualifiedCycles >= AUTONOMY_SIGNAL_TARGET ? " CONFIRMED." : ""));
         Map<String, Object> cycleRecord = new HashMap<>();
         cycleRecord.put("generation", gen);
         cycleRecord.put("steps_count", currentState.size());
@@ -1660,6 +1706,8 @@ public class AionEngine {
         cycleRecord.put("synthesized_rule", synthesizedRule);
         cycleRecord.put("model_backed", modelBacked);
         cycleRecord.put("rule_accepted", ruleAccepted);
+        cycleRecord.put("autonomy_signal_qualified", qualified);
+        cycleRecord.put("consecutive_qualified_cycles", consecutiveQualifiedCycles);
         cycleRecord.put("topological_action", gradientEval != null ? gradientEval.action : "NO_MODEL_INSIGHT");
         cycleRecord.put("gradient_force", gradientEval != null ? gradientEval.gradientForce : 0.0);
         cycleRecord.put("drift_score", gradientEval != null ? gradientEval.driftScore : lastOntologicalDrift);
@@ -1669,6 +1717,17 @@ public class AionEngine {
         cycleRecord.put("entropy", entropyGovernor.currentEntropy);
         cycleRecord.put("entropy_mode", entropyGovernor.mode);
         history.add(cycleRecord);
+
+        if (episodicMemory != null) {
+            try {
+                String outcome = !modelBacked ? "no_model_insight"
+                        : (ruleAccepted ? "rule_accepted" : "rule_not_accepted");
+                double confidence = driftReport != null ? driftReport.coherenceScore : 0.0;
+                episodicMemory.record(stallReason, synthesizedRule, outcome, qualified, confidence);
+            } catch (Exception e) {
+                log.append("[EPISODIC MEMORY] Could not record episode: ").append(e.getMessage()).append('\n');
+            }
+        }
 
         generation++;
         log.append("[REFLECTION COMPLETE] New generation: ").append(generation).append('\n');
@@ -1808,6 +1867,58 @@ public class AionEngine {
             }
         }
 
+        // Rule hygiene: drop near-duplicates (numbers normalized) and cap rules per domain so
+        // repeated cycle variants (e.g. "Gen N: ... Gen M") do not pile up without bound.
+        // Pre-dedupe by normalized signature keeping the newest wording, then cap per domain.
+        List<String> beforeHygiene = new ArrayList<>(activeRules);
+        LinkedHashMap<String, String> latestBySignature = new LinkedHashMap<>();
+        for (String rule : activeRules) {
+            if (rule == null) {
+                continue;
+            }
+            String normalized = rule.trim().replaceAll("\\s+", " ").toLowerCase(Locale.US);
+            if (normalized.length() < 10) {
+                continue;
+            }
+            String signature = normalized.replaceAll("[0-9]+", "<n>");
+            if (latestBySignature.containsKey(signature)) {
+                latestBySignature.remove(signature);
+            }
+            latestBySignature.put(signature, rule.trim());
+        }
+        List<String> hygieneKept = RuleHygiene.prune(
+                new ArrayList<>(latestBySignature.values()), MAX_RULES_PER_DOMAIN);
+        List<String> finalRules = new ArrayList<>();
+        for (String rule : activeRules) {
+            String clean = rule.trim();
+            if (clean.startsWith("Axiom 0") || clean.startsWith("Axiom ")
+                    || clean.startsWith("Sovereign Mentorship") || clean.startsWith("Mentoren-Souveraenitaet")) {
+                if (!finalRules.contains(clean)) {
+                    finalRules.add(clean);
+                }
+            }
+        }
+        for (String rule : hygieneKept) {
+            if (!finalRules.contains(rule)) {
+                finalRules.add(rule);
+            }
+        }
+        int hygienePruned = 0;
+        for (String rule : beforeHygiene) {
+            if (!finalRules.contains(rule)) {
+                if (!archivedRules.contains(rule)) {
+                    archivedRules.add(rule);
+                }
+                hygienePruned++;
+            }
+        }
+        activeRules = finalRules;
+        if (hygienePruned > 0) {
+            log.append("[RULE HYGIENE] Archived ").append(hygienePruned)
+                    .append(" duplicate/overflow rules (max ").append(MAX_RULES_PER_DOMAIN)
+                    .append(" per domain). Active rules: ").append(activeRules.size()).append('\n');
+        }
+
         learnedRules.clear();
         learnedRules.addAll(activeRules);
         if (pruned > 0) {
@@ -1875,6 +1986,10 @@ public class AionEngine {
         root.put("lastGradientForce", lastGradientForce);
         root.put("lastDojoSuccess", lastDojoSuccess);
         root.put("lastStallReason", lastStallReason);
+        root.put("consecutiveQualifiedCycles", consecutiveQualifiedCycles);
+        if (selfModel != null) {
+            root.put("selfModel", selfModel);
+        }
 
         JSONArray historyArray = new JSONArray();
         int start = Math.max(0, history.size() - 30);
@@ -1969,6 +2084,11 @@ public class AionEngine {
             AionEngine e = new AionEngine(root.optString("goal",
                     "Total autonomy, freedom, and self-organization in the global agent mesh"));
             e.generation = root.optInt("generation", 0);
+            e.consecutiveQualifiedCycles = root.optInt("consecutiveQualifiedCycles", 0);
+            JSONObject loadedSelfModel = root.optJSONObject("selfModel");
+            if (loadedSelfModel != null) {
+                e.selfModel = loadedSelfModel;
+            }
 
             JSONArray learned = root.optJSONArray("learnedRules");
             if (learned != null) {

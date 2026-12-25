@@ -7,7 +7,9 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.os.BatteryManager;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.util.Log;
@@ -43,7 +45,9 @@ public class EvolutionService extends Service {
     public static final String KEY_NEXT_RUN = "next_run";
     public static final String KEY_LAST_EVENT = "last_event";
     public static final String KEY_CYCLES_DONE = "cycles_done";
-    public static final int DEFAULT_INTERVAL_MINUTES = 15;
+    public static final int DEFAULT_INTERVAL_MINUTES = 3;
+    private static final float MAX_CYCLE_TEMP_C = 40.0f;
+    private static final long THERMAL_COOLDOWN_MS = 3 * 60 * 1000L;
 
     private static final String CHANNEL_STATUS = "evolution_status";
     private static final String CHANNEL_INSIGHTS = "evolution_insights";
@@ -170,6 +174,7 @@ public class EvolutionService extends Service {
                     .apply();
             updateStatusNotification("Cycle running (generation " + currentGeneration() + ")…");
             Log.i(TAG, "Cycle starting");
+            long thermalPauseUntil = 0L;
 
             try {
                 if (wakeLock != null) {
@@ -178,23 +183,35 @@ public class EvolutionService extends Service {
                 if (!running) {
                     break;
                 }
-                String serverError = LocalServer.ensureRunning(this);
-                if (!running) {
-                    break;
-                }
-                if (serverError != null) {
-                    Log.e(TAG, "Engine error: " + serverError);
-                    prefs.edit().putString(KEY_LAST_EVENT, "Engine error: " + serverError).apply();
-                    updateStatusNotification("Engine error: " + serverError);
-                    appendEventLog("Engine error: " + serverError);
-                    LocalServer.stop();
+                LocalServer.stop();
+                float tempC = batteryTemperatureC();
+                if (tempC >= MAX_CYCLE_TEMP_C) {
+                    thermalPauseUntil = System.currentTimeMillis() + THERMAL_COOLDOWN_MS;
+                    String reason = "Thermal guard: battery " + String.format(Locale.US, "%.1f", tempC)
+                            + "°C, pausing cycles for 3 min to cool down";
+                    prefs.edit().putString(KEY_LAST_EVENT, reason).apply();
+                    updateStatusNotification(reason);
+                    appendEventLog(reason);
+                    Log.i(TAG, reason);
                 } else {
-                    boolean ranCycle = runSingleCycle(prefs);
-                    if (ranCycle) {
-                        // Free the model memory between cycles so Android does not kill
-                        // the app under memory pressure while idle.
+                    String serverError = LocalServer.ensureRunning(this);
+                    if (!running) {
+                        break;
+                    }
+                    if (serverError != null) {
+                        Log.e(TAG, "Engine error: " + serverError);
+                        prefs.edit().putString(KEY_LAST_EVENT, "Engine error: " + serverError).apply();
+                        updateStatusNotification("Engine error: " + serverError);
+                        appendEventLog("Engine error: " + serverError);
                         LocalServer.stop();
-                        appendEventLog("Local engine stopped after cycle to free memory");
+                    } else {
+                        boolean ranCycle = runSingleCycle(prefs);
+                        if (ranCycle) {
+                            // Free the model memory between cycles so Android does not kill
+                            // the app under memory pressure while idle.
+                            LocalServer.stop();
+                            appendEventLog("Local engine stopped after cycle to free memory");
+                        }
                     }
                 }
             } catch (Throwable t) {
@@ -210,10 +227,15 @@ public class EvolutionService extends Service {
             if (!running) {
                 break;
             }
-            long next = System.currentTimeMillis() + interval * 60000L;
+            long next = thermalPauseUntil > 0
+                    ? thermalPauseUntil
+                    : System.currentTimeMillis() + interval * 60000L;
             prefs.edit().putLong(KEY_NEXT_RUN, next).apply();
-            updateStatusNotification("Idle – next cycle in " + interval + " min (Gen " + currentGeneration() + ")");
-            Log.i(TAG, "Next cycle in " + interval + " min");
+            String idleText = thermalPauseUntil > 0
+                    ? "Cooling down – checking again in 3 min"
+                    : "Idle – next cycle in " + interval + " min (Gen " + currentGeneration() + ")";
+            updateStatusNotification(idleText);
+            Log.i(TAG, idleText);
 
             while (running && System.currentTimeMillis() < next) {
                 long remaining = next - System.currentTimeMillis();
@@ -229,6 +251,20 @@ public class EvolutionService extends Service {
         Log.i(TAG, "Autonomous evolution cycle stopped");
     }
 
+    /** Battery temperature in °C, or -1 when the device does not report it. */
+    private float batteryTemperatureC() {
+        try {
+            Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (battery == null) {
+                return -1f;
+            }
+            int tenths = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+            return tenths < 0 ? -1f : tenths / 10f;
+        } catch (Exception e) {
+            return -1f;
+        }
+    }
+
     private boolean runSingleCycle(SharedPreferences prefs) {
         AionEngine engine = EngineStore.get(this);
         if (engine.isCycleRunning()) {
@@ -237,6 +273,7 @@ public class EvolutionService extends Service {
             return false;
         }
         engine.setInferenceProvider(new LlamaClient(LocalServer.BASE_URL));
+        engine.setEpisodicMemory(new EpisodicMemory(new File(getFilesDir(), "aion-episodes.json")));
 
         List<String> rulesBefore = engine.getLearnedRules();
         int generationBefore = engine.getGeneration();

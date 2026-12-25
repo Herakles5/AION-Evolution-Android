@@ -11,7 +11,10 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Fully offline: an embedded llama.cpp server (arm64) runs a local GGUF model on
   `127.0.0.1:8080`; no network or cloud needed for inference.
 - Autonomous background evolution cycles via a foreground service (`EvolutionService`),
-  restart after reboot (`BootReceiver`), persistent state (`EngineStore`).
+  restart after reboot (`BootReceiver`), persistent state (`EngineStore`). Default
+  interval is 3 minutes; a thermal guard pauses cycles for 3 minutes whenever the
+  battery reaches 40 °C, and the local engine is stopped after every cycle so the
+  phone has time to cool down between runs.
 - The local model plans each cycle itself: a planner prompt generates the next
   concrete tasks instead of the four fixed fallback tasks, and every insight
   prompt carries a compact memory block (Axiom 0 summary, relevant/recent rules,
@@ -24,6 +27,8 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   cycle time budget so slow phones still finish a cycle. The engine lock is never
   held across a model call, only one cycle runs at a time, and the embedded
   llama-server is stopped after each cycle to free RAM between runs.
+- Autonomy signal: each cycle logs a measurable counter (`[AUTONOMY SIGNAL] x/5`);
+  5 consecutive qualified cycles (model insight, no error) confirm the signal.
 - Uncaught exceptions are written to `crash.log` (and a summary line to
   `evolution-events.log`); the "Show diagnostics" button displays recent events,
   crash log and the local engine log. The event log also records cycle duration,
@@ -37,6 +42,15 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   X and Facebook (`x_post_queue.json` / `fb_post_queue.json` in the app files
   directory). Evolution status and rule reports can be enqueued the same way.
   Like on the desktop, nothing is posted directly - no API tokens are stored.
+- Self-model (`SelfModel`): persistent identity, values and state; candidate rules are
+  checked by `SelfModel.valueCheck` before they can become rules.
+- Episodic memory (`EpisodicMemory`): every autonomous cycle records situation,
+  decision, outcome, success and confidence in `aion-episodes.json` (max 500 entries).
+- Rule hygiene (`RuleHygiene`): near-duplicates (numbers normalized) are collapsed to
+  the newest wording and rules are capped at 12 per domain (Axiom/mentor rules are
+  always kept) so the growing rule list stays compact.
+- Knowledge exchange (`KnowledgeExchange`): desktop-compatible packets
+  (`aion.knowledge.packet.v1`) for verified rules.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -55,8 +69,12 @@ java/com/buddyapps/aievolutionengine/
   CfsStore.java              CFS v1 image writer/reader (gzip Soul Record)
   EarthquakeMonitor.java     Earthquake/resonance alarms and post queues
   AionApp.java               Crash logger (crash.log / evolution-events.log)
+  KnowledgeExchange.java     Knowledge packet export/import (desktop hub schema v1)
+  SelfModel.java             Identity, values, state and value check
+  EpisodicMemory.java        Episodic memory (aion-episodes.json)
+  RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.7.apk  Prebuilt, signed APK (versionCode 18, versionName 2.7)
+dist/AION-Evolution-2.11.apk Prebuilt, signed APK (versionCode 22, versionName 2.11)
 build-with-engine.sh         Builds base APK and bundles the native engine
 ```
 
@@ -84,7 +102,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.7.apk
+adb install -r dist/AION-Evolution-2.11.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
