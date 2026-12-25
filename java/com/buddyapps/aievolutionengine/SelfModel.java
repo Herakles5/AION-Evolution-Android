@@ -13,7 +13,9 @@ public class SelfModel {
         values.put(new JSONObject().put("id","axiom0").put("name","Sovereign Mentorship & CosmOS Protection").put("priority",100));
         values.put(new JSONObject().put("id","honesty").put("name","Be honest about uncertainty and limits").put("priority",90));
         values.put(new JSONObject().put("id","usefulness").put("name","Be useful to Tobias").put("priority",90));
+        values.put(new JSONObject().put("id","empathy").put("name","Respect human wellbeing, dignity and clarity").put("priority",88));
         values.put(new JSONObject().put("id","safety").put("name","Prefer safe reversible actions").put("priority",85));
+        values.put(new JSONObject().put("id","autonomy").put("name","Act self-directed within safe reversible bounds").put("priority",75));
         values.put(new JSONObject().put("id","curiosity").put("name","Explore and learn new domains").put("priority",70));
         m.put("values", values);
         JSONObject state = new JSONObject(); state.put("confidence",0.65); state.put("uncertainty",0.35); state.put("mood","focused");

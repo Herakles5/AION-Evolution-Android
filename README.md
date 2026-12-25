@@ -62,6 +62,16 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   `/knowledge_hub/android_outbox/<name>.json`) so `sync_knowledge_hub.sh --device`
   can fetch packets while the app process is running, without adb or broad storage
   permissions. Loopback only; never exposed to the network.
+
+- General evolution quality (v2.14/v2.15): planner/insight prompts are more
+  human-centered, honest and autonomy-aware (concrete, verifiable, safe/reversible
+  tasks; no speculation as fact). A compact values line (honesty, human benefit/safety,
+  curiosity, reversibility, Axiom 0) is injected into the memory block. `SelfModel`
+  includes empathy/autonomy values, `RuleHygiene` keeps a `human` domain, and the
+  local model insight budget is 64 tokens.
+- Live evolution monitor (v2.15): `MainActivity` shows a graphical in-app monitor
+  (`LiveMonitorView`, Canvas, no external libs) with generation/rules/crystals/history/
+  avg confidence and a rules-per-generation chart refreshed live.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -85,7 +95,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.13.apk Prebuilt, signed APK (versionCode 24, versionName 2.13)
+dist/AION-Evolution-2.15.apk Prebuilt, signed APK (versionCode 26, versionName 2.15)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -114,7 +124,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.13.apk
+adb install -r dist/AION-Evolution-2.15.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

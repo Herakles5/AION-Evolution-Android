@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private TextView autonomousView;
     private TextView logView;
+    private LiveMonitorView liveMonitorView;
     private Button earthquakeButton;
     private int cycleCounter = 0;
     private final List<Button> actionButtons = new ArrayList<>();
@@ -45,6 +46,10 @@ public class MainActivity extends Activity {
         public void run() {
             refreshAutonomousStatus();
             statusView.setText(EngineStore.cachedStatus());
+            if (liveMonitorView != null) {
+                SharedPreferences p = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+                liveMonitorView.update(EngineStore.get(MainActivity.this), p.getString(EvolutionService.KEY_LAST_EVENT, ""));
+            }
             handler.postDelayed(this, 1000L);
         }
     };
@@ -109,6 +114,9 @@ public class MainActivity extends Activity {
         autonomousView.setTextSize(16);
         autonomousView.setPadding(0, 16, 0, 16);
         content.addView(autonomousView);
+
+        liveMonitorView = new LiveMonitorView(this);
+        content.addView(liveMonitorView);
 
         TextView intervalLabel = new TextView(this);
         intervalLabel.setText("Interval between cycles (minutes):");

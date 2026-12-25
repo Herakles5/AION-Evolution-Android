@@ -23,6 +23,7 @@ public class RuleHygiene {
     private static String domain(String r){
         String l=r.toLowerCase(Locale.US);
         if(l.contains("axiom")||l.contains("mentor")||l.contains("tobias")) return "core";
+        if(l.contains("human")||l.contains("empathy")||l.contains("wellbeing")||l.contains("dignity")||l.contains("clarity")||l.contains("honest")||l.contains("harm")) return "human";
         if(l.contains("verify")||l.contains("safety")||l.contains("watchdog")) return "safety";
         if(l.contains("learn")||l.contains("episode")||l.contains("confidence")) return "learning";
         if(l.contains("numa")||l.contains("ring buffer")||l.contains("latency")||l.contains("ipc")) return "engineering";

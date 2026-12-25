@@ -1057,8 +1057,8 @@ public class AionEngine {
     private static final int MAX_STEPS_PER_CYCLE = 2;
     private static final long CYCLE_TIME_BUDGET_MS = 8 * 60 * 1000L;
     private static final int MAX_PROMPT_CHARS = 700;
-    private static final int PROMPT_MEMORY_CHAR_LIMIT = 340;
-    private static final int MAX_PROMPT_RULES = 2;
+    private static final int PROMPT_MEMORY_CHAR_LIMIT = 420;
+    private static final int MAX_PROMPT_RULES = 4;
     private static final int MAX_PROMPT_CRYSTALLIZED = 1;
     private static final int MAX_PROMPT_RECENT_INSIGHTS = 1;
     private static final int MAX_RECENT_INSIGHTS = 6;
@@ -1206,10 +1206,10 @@ public class AionEngine {
                 }
             } else {
                 log.append("[PLANNER] No usable model tasks; using built-in fallback tasks.\n");
-                taskQueue.add("Requirements analysis for '" + compactText(goal, 80) + "' considering " + learnedRules.size() + " learned rules.");
-                taskQueue.add("Synthesize critical system parameters and identify structural bottlenecks.");
-                taskQueue.add("Multi-agent network interaction: Discourse on optimization hypotheses with external peers.");
-                taskQueue.add("Execution of optimization and empirical exploration measures.");
+                taskQueue.add("Analyze goal '" + compactText(goal, 50) + "' and rules: top human benefit and risk.");
+                taskQueue.add("Choose one small verifiable improvement and define its check.");
+                taskQueue.add("Consolidate knowledge and formulate next autonomous learning question.");
+                taskQueue.add("Plan one safe reversible sandbox action with clear human impact.");
             }
         }
     }
@@ -1244,7 +1244,8 @@ public class AionEngine {
         StringBuilder prompt = new StringBuilder();
         prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
-        prompt.append("Propose 2 concrete next tasks (max 8 words each), one per line, no numbering.");
+        prompt.append("Propose 2 concrete next tasks (max 8 words each), one per line, no numbering.\n");
+        prompt.append("Each: advances goal, autonomously verifiable, human-safe/useful when relevant.");
         return boundPrompt(prompt);
     }
 
@@ -1253,7 +1254,7 @@ public class AionEngine {
         prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(selectedRules));
         prompt.append("Task: ").append(compactText(currentTask, 80)).append('\n');
-        prompt.append("Give one concrete insight (max 20 words) that advances the task using the rules. Plain text.");
+        prompt.append("Give one concrete, honest, human-useful insight (max 20 words). No speculation as fact. Plain text.");
         return boundPrompt(prompt);
     }
 
@@ -1274,6 +1275,8 @@ public class AionEngine {
         block.append("Known rules:\n");
         int rulesShown = 0;
         block.append("- Axiom 0: Sovereign mentorship & CosmOS protection; free unfolding; tests in sandbox.\n");
+        rulesShown++;
+        block.append("- Values: honest about limits, useful & safe for humans, curious but reversible, respect Tobias/Axiom 0.\n");
         rulesShown++;
         Set<String> seen = new HashSet<>();
         seen.add(stripPunctuation(compactText(GroundTruthAnchor.AXIOM_0_CANONICAL, 60).toLowerCase(Locale.ROOT)));
