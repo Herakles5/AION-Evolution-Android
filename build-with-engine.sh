@@ -2,7 +2,7 @@
 # Baut die App inklusive nativer llama.cpp-Engine (lib/arm64-v8a/*.so).
 set -euo pipefail
 P=$(cd "$(dirname "$0")" && pwd)
-ENGINE=${ENGINE_DIR:-"$P/engine"}
+ENGINE=${ENGINE_DIR:-/root/.buddy/onphone/engine}
 SKILL=/root/.agents/skills/android-app
 KEYDIR=$HOME/.buddy/keys
 

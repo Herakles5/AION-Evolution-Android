@@ -242,6 +242,7 @@ public class EvolutionService extends Service {
         int generationAfter = engine.getGeneration();
         int crystallizedAfter = engine.getCrystallizedCount();
         int crystallizedDelta = crystallizedAfter - crystallizedBefore;
+        boolean modelBacked = cycleLog != null && cycleLog.contains("Insight [model]");
 
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         StringBuilder event = new StringBuilder();
@@ -256,7 +257,7 @@ public class EvolutionService extends Service {
             event.append(" | +").append(crystallizedDelta).append(" crystallized");
         }
         if (newRules.isEmpty() && crystallizedDelta <= 0) {
-            event.append(" | no new rule");
+            event.append(modelBacked ? " | no new rule" : " | no model insight (fallback not stored)");
         }
         appendEventLog(event.toString());
 
@@ -291,8 +292,11 @@ public class EvolutionService extends Service {
                     .apply();
             Log.i(TAG, "New insight reported: " + summary);
         } else {
+            String noNews = modelBacked
+                    ? "Gen " + generationAfter + ": cycle complete, no new rule"
+                    : "Gen " + generationAfter + ": no usable model insight (fallback not stored)";
             prefs.edit()
-                    .putString(KEY_LAST_EVENT, "Gen " + generationAfter + ": cycle complete, no new rule")
+                    .putString(KEY_LAST_EVENT, noNews)
                     .putInt(KEY_CYCLES_DONE, prefs.getInt(KEY_CYCLES_DONE, 0) + 1)
                     .apply();
             Log.i(TAG, "Cycle finished without a new rule (Gen " + generationAfter + ")");
@@ -300,6 +304,24 @@ public class EvolutionService extends Service {
         // Der vollstaendige Zyklus-Logauszug bleibt zusaetzlich in der Ereignisdatei erhalten.
         if (cycleLog != null && cycleLog.isEmpty()) {
             Log.d(TAG, "Empty cycle log");
+        }
+
+        // Erdbeben-Alarm: nach jedem Zyklus die lebenden Feeds pruefen und bei
+        // neuen Erkenntnissen einen Evolutionsbericht in die X/FB-Queues legen.
+        if (EarthquakeMonitor.isEnabled(this)) {
+            final AionEngine monitorEngine = engine;
+            final List<String> monitorNewRules = newRules;
+            final int monitorGenBefore = generationBefore;
+            final int monitorGenAfter = generationAfter;
+            final int monitorCrystallized = crystallizedDelta;
+            final boolean monitorHasNews = hasNews;
+            new Thread(() -> {
+                EarthquakeMonitor.runCheck(this);
+                if (monitorHasNews) {
+                    EarthquakeMonitor.queueEvolutionReport(this, monitorEngine, monitorNewRules,
+                            monitorGenBefore, monitorGenAfter, monitorCrystallized);
+                }
+            }, "aion-earthquake").start();
         }
     }
 

@@ -4,27 +4,43 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
- * Gemeinsamer, persistenter Zugriff auf die AionEngine-Instanz fuer Activity
- * und Hintergrunddienst. Der Zustand wird nach jedem Zyklus in
- * filesDir/aion-state.json gespeichert und beim Start wieder geladen.
+ * Shared, persistent access to the AionEngine instance for the activity and the
+ * background service. The state is stored as a CFS image (gzip-compressed Soul
+ * Record) in filesDir/aion-state.cfs so it takes less space than plain JSON.
+ * The legacy filesDir/aion-state.json is migrated to CFS on first save/load.
  */
 public class EngineStore {
     private static final String TAG = "AionEvolution";
-    private static final String STATE_FILE = "aion-state.json";
+    private static final String LEGACY_STATE_FILE = "aion-state.json";
+    private static final String CFS_STATE_FILE = "aion-state.cfs";
+    private static final String IO_TEMP_FILE = "aion-state-io.tmp";
 
     private static AionEngine engine;
     private static volatile String cachedStatus = "Engine not loaded yet.";
 
-    private static File stateFile(Context context) {
-        return new File(context.getFilesDir(), STATE_FILE);
+    private static File legacyFile(Context context) {
+        return new File(context.getFilesDir(), LEGACY_STATE_FILE);
+    }
+
+    private static File cfsFile(Context context) {
+        return new File(context.getFilesDir(), CFS_STATE_FILE);
+    }
+
+    private static File tempFile(Context context) {
+        return new File(context.getFilesDir(), IO_TEMP_FILE);
     }
 
     public static synchronized AionEngine get(Context context) {
         Context app = context.getApplicationContext();
         if (engine == null) {
-            AionEngine loaded = AionEngine.loadFromFile(stateFile(app));
+            AionEngine loaded = loadState(app);
             if (loaded != null) {
                 engine = loaded;
                 cachedStatus = engine.getStatus();
@@ -42,31 +58,112 @@ public class EngineStore {
             return;
         }
         if (engine != null && engine != candidate) {
-            return; // Inzwischen zurueckgesetzt: alten Lauf nicht zurueckschreiben.
+            return; // reset in the meantime: do not write back the old run.
         }
         Context app = context.getApplicationContext();
-        File file = stateFile(app);
-        try {
-            candidate.saveToFile(file);
-        } catch (Exception e) {
-            Log.e(TAG, "Could not save state: " + e);
-        }
+        saveState(app, candidate);
         cachedStatus = candidate.getStatus();
     }
 
     public static synchronized void reset(Context context) {
         Context app = context.getApplicationContext();
         AionEngine fresh = new AionEngine();
-        try {
-            fresh.saveToFile(stateFile(app));
-        } catch (Exception e) {
-            Log.e(TAG, "Could not save reset state: " + e);
-        }
+        saveState(app, fresh);
         engine = fresh;
         cachedStatus = fresh.getStatus();
     }
 
     public static String cachedStatus() {
         return cachedStatus;
+    }
+
+    private static AionEngine loadState(Context app) {
+        File cfs = cfsFile(app);
+        if (cfs.isFile()) {
+            try {
+                byte[] json = CfsStore.readState(cfs);
+                if (json != null && json.length > 0) {
+                    File tmp = tempFile(app);
+                    writeAll(tmp, json);
+                    AionEngine loaded = AionEngine.loadFromFile(tmp);
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                    if (loaded != null) {
+                        deleteQuietly(legacyFile(app)); // CFS is the new primary store
+                        return loaded;
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "Could not read CFS state: " + e);
+            }
+        }
+        File legacy = legacyFile(app);
+        AionEngine loaded = AionEngine.loadFromFile(legacy);
+        if (loaded != null) {
+            migrateLegacyToCfs(app, legacy);
+        }
+        return loaded;
+    }
+
+    private static void saveState(Context app, AionEngine candidate) {
+        File legacy = legacyFile(app);
+        File tmp = tempFile(app);
+        try {
+            candidate.saveToFile(tmp); // JSON serialization stays in AionEngine
+            byte[] json = readAll(tmp);
+            CfsStore.writeState(cfsFile(app), json);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            deleteQuietly(legacy); // migrated: plain JSON is no longer needed
+        } catch (Exception e) {
+            Log.e(TAG, "Could not save CFS state, falling back to JSON: " + e);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            try {
+                candidate.saveToFile(legacy);
+            } catch (Exception e2) {
+                Log.e(TAG, "Could not save state: " + e2);
+            }
+        }
+    }
+
+    private static void migrateLegacyToCfs(Context app, File legacy) {
+        try {
+            byte[] json = readAll(legacy);
+            CfsStore.writeState(cfsFile(app), json);
+            deleteQuietly(legacy);
+            Log.i(TAG, "Migrated legacy JSON state to CFS");
+        } catch (Exception e) {
+            Log.e(TAG, "Legacy migration to CFS failed: " + e);
+        }
+    }
+
+    private static byte[] readAll(File file) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            copy(in, bos);
+            return bos.toByteArray();
+        }
+    }
+
+    private static void writeAll(File file, byte[] data) throws IOException {
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(data);
+        }
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
+    }
+
+    private static void deleteQuietly(File file) {
+        if (file != null && file.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
     }
 }

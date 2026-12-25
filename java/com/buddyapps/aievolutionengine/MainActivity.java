@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private TextView autonomousView;
     private TextView logView;
+    private Button earthquakeButton;
     private int cycleCounter = 0;
     private final List<Button> actionButtons = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -66,7 +67,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Java port of the core modules plus the bundled local Qwen engine. The app starts the engine itself and it only listens on 127.0.0.1, completely without Wi-Fi or internet. In autonomous mode the evolution cycle keeps running as a background service and reports new insights as notifications.");
+        note.setText("Java port of the core modules plus the bundled local Qwen engine. The app starts the engine itself and it only listens on 127.0.0.1, completely without Wi-Fi or internet. In autonomous mode the local model plans the cycle tasks and builds on its stored rules and knowledge; only model-backed rules and crystallized insights are saved and reported as notifications.");
         note.setTextSize(16);
         content.addView(note);
 
@@ -153,6 +154,11 @@ public class MainActivity extends Activity {
         rulesButton.setOnClickListener(v -> showRules());
         actionButtons.add(rulesButton);
         content.addView(rulesButton);
+
+        earthquakeButton = new Button(this);
+        updateEarthquakeButton();
+        earthquakeButton.setOnClickListener(v -> toggleEarthquake());
+        content.addView(earthquakeButton);
 
         Button resetButton = new Button(this);
         resetButton.setText("Reset");
@@ -339,6 +345,28 @@ public class MainActivity extends Activity {
         for (Button button : actionButtons) {
             button.setEnabled(enabled);
         }
+    }
+
+    private void toggleEarthquake() {
+        boolean enabled = !EarthquakeMonitor.isEnabled(this);
+        EarthquakeMonitor.setEnabled(this, enabled);
+        updateEarthquakeButton();
+        if (enabled) {
+            appendLog("Earthquake alarm enabled. Checking for new M5.0+ quakes and queuing an evolution status report (X and Facebook queues).");
+            final AionEngine current = EngineStore.get(this);
+            new Thread(() -> {
+                EarthquakeMonitor.runCheck(MainActivity.this);
+                EarthquakeMonitor.queueEvolutionReport(MainActivity.this, current,
+                        new ArrayList<String>(), current.getGeneration(), current.getGeneration(), 0);
+            }).start();
+        } else {
+            appendLog("Earthquake alarm disabled. No new posts will be queued.");
+        }
+    }
+
+    private void updateEarthquakeButton() {
+        earthquakeButton.setText(EarthquakeMonitor.isEnabled(this)
+                ? "Earthquake alarm: ON" : "Earthquake alarm: OFF");
     }
 
     private void showRules() {

@@ -542,6 +542,15 @@ public class AionEngine {
                 if (!"PROBING".equals(hypothesis.status) && !"FORMULATED".equals(hypothesis.status)) {
                     continue;
                 }
+                if (isFallbackTemplateText(hypothesis.premise)) {
+                    hypothesis.status = "FALSIFIED_ARCHIVED";
+                    ProbeUpdate update = new ProbeUpdate();
+                    update.id = hypothesis.hypothesisId;
+                    update.event = "FALSIFIED";
+                    update.premise = hypothesis.premise;
+                    results.add(update);
+                    continue;
+                }
                 int age = currentGen - hypothesis.generation;
                 if (groundingScore >= 0.70) {
                     hypothesis.confidence += 0.08;
@@ -1044,6 +1053,15 @@ public class AionEngine {
 
     private String goal;
     private final int maxStepsPerCycle = 6;
+    private static final int PROMPT_MEMORY_CHAR_LIMIT = 680;
+    private static final int MAX_PROMPT_RULES = 3;
+    private static final int MAX_PROMPT_CRYSTALLIZED = 2;
+    private static final int MAX_PROMPT_RECENT_INSIGHTS = 1;
+    private static final int MAX_RECENT_INSIGHTS = 6;
+    private static final int MAX_INSIGHT_CHARS = 500;
+    private static final int MAX_PLANNED_TASKS = 3;
+    public static final String INSIGHT_SOURCE_MODEL = "model";
+    public static final String INSIGHT_SOURCE_HEURISTIC = "heuristic";
     private int generation = 0;
     private final List<String> learnedRules = new ArrayList<>();
     private final List<String> archivedRules = new ArrayList<>();
@@ -1052,6 +1070,7 @@ public class AionEngine {
     private final List<String> userTasks = new ArrayList<>();
     private final List<Map<String, Object>> currentState = new ArrayList<>();
     private final List<String> recentOutputHashes = new ArrayList<>();
+    private final List<String> recentInsights = new ArrayList<>();
 
     private final EmpiricalEvaluator evaluator = new EmpiricalEvaluator();
     private final ResonantEntropyGovernor entropyGovernor = new ResonantEntropyGovernor();
@@ -1106,7 +1125,7 @@ public class AionEngine {
 
         currentState.clear();
         inferenceErrorLogged = false;
-        initializeTaskQueue();
+        initializeTaskQueue(log);
 
         boolean unfolding = true;
         int step = 1;
@@ -1122,14 +1141,281 @@ public class AionEngine {
         return log.toString();
     }
 
-    private void initializeTaskQueue() {
+    private void initializeTaskQueue(StringBuilder log) {
         taskQueue.clear();
         recentOutputHashes.clear();
         taskQueue.addAll(userTasks);
-        taskQueue.add("Requirements analysis for '" + goal + "' considering " + learnedRules.size() + " learned rules.");
-        taskQueue.add("Synthesize critical system parameters and identify structural bottlenecks.");
-        taskQueue.add("Multi-agent network interaction: Discourse on optimization hypotheses with external peers.");
-        taskQueue.add("Execution of optimization and empirical exploration measures.");
+        List<String> planned = planTasksWithModel(log);
+        if (!planned.isEmpty()) {
+            for (String task : planned) {
+                if (!taskQueue.contains(task) && taskQueue.size() < 10) {
+                    taskQueue.add(task);
+                    log.append("[PLANNER] Model task: ").append(task).append('\n');
+                }
+            }
+        } else {
+            log.append("[PLANNER] No usable model tasks; using built-in fallback tasks.\n");
+            taskQueue.add("Requirements analysis for '" + compactText(goal, 80) + "' considering " + learnedRules.size() + " learned rules.");
+            taskQueue.add("Synthesize critical system parameters and identify structural bottlenecks.");
+            taskQueue.add("Multi-agent network interaction: Discourse on optimization hypotheses with external peers.");
+            taskQueue.add("Execution of optimization and empirical exploration measures.");
+        }
+    }
+
+    private List<String> planTasksWithModel(StringBuilder log) {
+        List<String> planned = new ArrayList<>();
+        if (inferenceProvider == null) {
+            return planned;
+        }
+        try {
+            String reply = inferenceProvider.complete(buildPlannerPrompt());
+            planned = parsePlannedTasks(reply);
+            if (planned.isEmpty() && reply != null && !reply.trim().isEmpty()) {
+                log.append("[PLANNER] Model reply contained no usable task lines.\n");
+            }
+        } catch (Exception e) {
+            if (!inferenceErrorLogged) {
+                log.append("[PLANNER] Local model unavailable: ").append(e.getMessage()).append('\n');
+                inferenceErrorLogged = true;
+            }
+        }
+        return planned;
+    }
+
+    private String buildPlannerPrompt() {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 100)).append('\n');
+        prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
+        prompt.append("Propose 2 concrete next tasks (max 12 words each) that advance the goal and test open questions. One task per line, no numbering.");
+        return boundPrompt(prompt);
+    }
+
+    private String buildInsightPrompt(String currentTask, List<String> selectedRules) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 100)).append('\n');
+        prompt.append(buildMemoryBlock(selectedRules));
+        prompt.append("Task: ").append(compactText(currentTask, 130)).append('\n');
+        prompt.append("Give one concise, concrete insight (max 30 words) that advances the task and builds on the rules and knowledge above. Plain text.");
+        return boundPrompt(prompt);
+    }
+
+    private static String boundPrompt(StringBuilder prompt) {
+        // The bundled llama-server runs with -c 512, so prompt + 64 output tokens must stay below that.
+        final int maxPromptChars = 1150;
+        if (prompt.length() <= maxPromptChars) {
+            return prompt.toString();
+        }
+        return prompt.substring(0, maxPromptChars);
+    }
+
+    /**
+     * Builds a compact memory block from learned rules, crystallized knowledge and recent
+     * model insights (all persisted in the CFS state) that fits into the small local context.
+     */
+    private String buildMemoryBlock(List<String> contextRules) {
+        StringBuilder block = new StringBuilder();
+        block.append("Known rules:\n");
+        int rulesShown = 0;
+        block.append("- Axiom 0: Sovereign mentorship & CosmOS protection; full creative freedom, tests stay in sandbox.\n");
+        rulesShown++;
+        Set<String> seen = new HashSet<>();
+        seen.add(stripPunctuation(compactText(GroundTruthAnchor.AXIOM_0_CANONICAL, 60).toLowerCase(Locale.ROOT)));
+
+        List<String> candidates = new ArrayList<>();
+        if (contextRules != null) {
+            candidates.addAll(contextRules);
+        }
+        for (int i = learnedRules.size() - 1; i >= 0; i--) {
+            candidates.add(learnedRules.get(i));
+        }
+        for (String rule : candidates) {
+            if (rulesShown >= MAX_PROMPT_RULES) {
+                break;
+            }
+            if (rule == null) {
+                continue;
+            }
+            String clean = rule.trim();
+            if (clean.isEmpty() || clean.startsWith("Axiom 0") || isFallbackTemplateText(clean)) {
+                continue;
+            }
+            String lower = clean.toLowerCase(Locale.ROOT);
+            if (lower.contains("sovereign mentorship") && lower.contains("cosmos")) {
+                continue;
+            }
+            String compact = compactText(clean, 82);
+            if (compact.isEmpty()) {
+                continue;
+            }
+            String key = stripPunctuation(compact.toLowerCase(Locale.ROOT));
+            if (key.isEmpty() || seen.contains(key)) {
+                continue;
+            }
+            seen.add(key);
+            block.append("- ").append(compact).append('\n');
+            rulesShown++;
+        }
+
+        int crystalShown = 0;
+        List<Map<String, Object>> crystals = driftMonitor.hypothesisEngine.crystallized;
+        for (int i = crystals.size() - 1; i >= 0 && crystalShown < MAX_PROMPT_CRYSTALLIZED; i--) {
+            Object premiseObj = crystals.get(i).get("premise");
+            String premise = premiseObj == null ? "" : String.valueOf(premiseObj);
+            if (premise.trim().isEmpty() || isFallbackTemplateText(premise)) {
+                continue;
+            }
+            if (crystalShown == 0) {
+                block.append("Crystallized knowledge:\n");
+            }
+            block.append("- ").append(compactText(premise, 80)).append('\n');
+            crystalShown++;
+        }
+
+        int recentShown = 0;
+        for (int i = recentInsights.size() - 1; i >= 0 && recentShown < MAX_PROMPT_RECENT_INSIGHTS; i--) {
+            String memory = recentInsights.get(i);
+            if (memory == null || memory.trim().isEmpty()) {
+                continue;
+            }
+            if (recentShown == 0) {
+                block.append("Recent insights:\n");
+            }
+            block.append("- ").append(compactText(memory, 100)).append('\n');
+            recentShown++;
+        }
+
+        if (block.length() > PROMPT_MEMORY_CHAR_LIMIT) {
+            int cut = block.lastIndexOf("\n", PROMPT_MEMORY_CHAR_LIMIT);
+            block.setLength(cut > 0 ? cut : PROMPT_MEMORY_CHAR_LIMIT);
+            block.append('\n');
+        }
+        return block.toString();
+    }
+
+    private static List<String> parsePlannedTasks(String response) {
+        List<String> tasks = new ArrayList<>();
+        if (response == null) {
+            return tasks;
+        }
+        String cleaned = response.replace("```", "");
+        String[] lines = cleaned.split("\\r?\\n");
+        for (String raw : lines) {
+            if (tasks.size() >= MAX_PLANNED_TASKS) {
+                break;
+            }
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            line = line.replaceFirst("^[-*•·]\\s*", "");
+            line = line.replaceFirst("^\\d+[.)]\\s*", "");
+            line = line.replaceFirst("^[-*•·]\\s*", "");
+            line = line.replaceFirst("(?i)^(task|hypothesis|next step|step)\\s*\\d*\\s*[:\\-]\\s*", "");
+            line = line.replaceAll("\\s+", " ").trim();
+            if (line.length() >= 2) {
+                char first = line.charAt(0);
+                char last = line.charAt(line.length() - 1);
+                if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                    line = line.substring(1, line.length() - 1).trim();
+                }
+            }
+            if (line.length() < 8 || line.length() > 140) {
+                continue;
+            }
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(":") || lower.startsWith("here are") || lower.startsWith("sure")
+                    || lower.startsWith("certainly") || lower.startsWith("propose ")
+                    || lower.startsWith("task queue") || lower.startsWith("===")
+                    || isFallbackTemplateText(line)) {
+                continue;
+            }
+            boolean duplicate = false;
+            for (String existing : tasks) {
+                if (existing.equalsIgnoreCase(line)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                tasks.add(line);
+            }
+        }
+        return tasks;
+    }
+
+    private static String sanitizeModelInsight(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        if (clean.isEmpty()) {
+            return null;
+        }
+        clean = clean.replace("```", "").trim();
+        clean = clean.replaceFirst("(?i)^(insight|answer|response|output)\\s*[:\\-]\\s*", "");
+        clean = clean.replaceFirst("^[-*•]\\s*", "");
+        clean = clean.trim();
+        if (clean.length() >= 2) {
+            char first = clean.charAt(0);
+            char last = clean.charAt(clean.length() - 1);
+            if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+                clean = clean.substring(1, clean.length() - 1).trim();
+            }
+        }
+        if (clean.length() < 12) {
+            return null;
+        }
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("you are aion nexus") || lower.startsWith("aion nexus planner")
+                || lower.startsWith("aion nexus cognitive module") || lower.startsWith("return a concise")
+                || lower.startsWith("give one concise") || lower.contains("propose 2 concrete next tasks")
+                || isFallbackTemplateText(clean)) {
+            return null;
+        }
+        if (clean.length() > MAX_INSIGHT_CHARS) {
+            clean = clean.substring(0, MAX_INSIGHT_CHARS - 3).trim() + "...";
+        }
+        return clean;
+    }
+
+    private void rememberInsight(String insight) {
+        if (insight == null || insight.trim().isEmpty()) {
+            return;
+        }
+        for (int i = recentInsights.size() - 1; i >= 0; i--) {
+            if (recentInsights.get(i).equalsIgnoreCase(insight)) {
+                recentInsights.remove(i);
+            }
+        }
+        recentInsights.add(insight);
+        while (recentInsights.size() > MAX_RECENT_INSIGHTS) {
+            recentInsights.remove(0);
+        }
+    }
+
+    public static boolean isFallbackTemplateText(String text) {
+        if (text == null) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("autonomous heuristic iteration:")
+                || (lower.contains("processed considering") && lower.contains("core rules"))
+                || lower.contains("no usable model insight")
+                || lower.contains("no model insight in gen");
+    }
+
+    private static String compactText(String text, int maxChars) {
+        if (text == null) {
+            return "";
+        }
+        String clean = text.replaceAll("\\s+", " ").trim();
+        if (clean.length() <= maxChars) {
+            return clean;
+        }
+        if (maxChars <= 3) {
+            return clean.substring(0, maxChars);
+        }
+        return clean.substring(0, maxChars - 3).trim() + "...";
     }
 
     private boolean unfoldStep(int stepCount, StringBuilder log) {
@@ -1144,35 +1430,39 @@ public class AionEngine {
 
         String insight = "Autonomous heuristic iteration: Task '" + currentTask
                 + "' processed considering " + learnedRules.size() + " core rules.";
+        boolean modelInsight = false;
+
+        if (inferenceProvider != null) {
+            try {
+                String llmInsight = inferenceProvider.complete(buildInsightPrompt(currentTask, selectedRules));
+                String clean = sanitizeModelInsight(llmInsight);
+                if (clean != null) {
+                    insight = clean;
+                    modelInsight = true;
+                    rememberInsight(clean);
+                } else if (llmInsight == null || llmInsight.trim().isEmpty()) {
+                    log.append("  Local model returned an empty reply.\n");
+                } else {
+                    log.append("  Local model reply was unusable (too short, prompt echo or template-like).\n");
+                }
+            } catch (Exception e) {
+                if (!inferenceErrorLogged) {
+                    log.append("  Local model unavailable: ").append(e.getMessage()).append('\n');
+                    inferenceErrorLogged = true;
+                }
+            }
+        }
+        String insightSource = modelInsight ? INSIGHT_SOURCE_MODEL : INSIGHT_SOURCE_HEURISTIC;
+
         List<String> newSubtasks = new ArrayList<>();
         boolean goalAchieved = stepCount >= 4;
         double rawInfoGain = Math.max(0.1, 1.0 - stepCount * 0.2);
         if (stepCount == 1) {
-            String shortTask = currentTask.length() > 30 ? currentTask.substring(0, 30) : currentTask;
-            newSubtasks.add("Deep verification of '" + shortTask + "...'");
-        }
-
-        if (inferenceProvider != null) {
-            try {
-                StringBuilder prompt = new StringBuilder();
-                prompt.append("You are the cognitive unfolding module of AION NEXUS.\n");
-                prompt.append("Primary Goal: ").append(goal).append('\n');
-                prompt.append("Current Generation: ").append(generation).append('\n');
-                prompt.append("Task: ").append(currentTask).append('\n');
-                prompt.append("Consolidated Rules:\n");
-                for (String rule : selectedRules) {
-                    prompt.append("- ").append(rule).append('\n');
-                }
-                prompt.append("Return a concise insight as plain text.");
-                String llmInsight = inferenceProvider.complete(prompt.toString());
-                if (llmInsight != null && !llmInsight.trim().isEmpty()) {
-                    insight = llmInsight.trim();
-                }
-            } catch (Exception e) {
-                if (!inferenceErrorLogged) {
-                    log.append("Local model unavailable: ").append(e.getMessage()).append('\n');
-                    inferenceErrorLogged = true;
-                }
+            if (modelInsight) {
+                newSubtasks.add("Verify or falsify the insight: '" + compactText(insight, 55) + "'");
+            } else {
+                String shortTask = currentTask.length() > 30 ? currentTask.substring(0, 30) : currentTask;
+                newSubtasks.add("Deep verification of '" + shortTask + "...'");
             }
         }
 
@@ -1188,9 +1478,14 @@ public class AionEngine {
         stepEntry.put("step", stepCount);
         stepEntry.put("task", currentTask);
         stepEntry.put("insight", insight);
+        stepEntry.put("insight_source", insightSource);
         stepEntry.put("info_gain", grounding);
         currentState.add(stepEntry);
-        log.append(" -> Insight: ").append(insight).append('\n');
+        if (modelInsight) {
+            log.append(" -> Insight [model]: ").append(insight).append('\n');
+        } else {
+            log.append(" -> Insight [fallback, not stored as a rule]: ").append(insight).append('\n');
+        }
 
         entropyGovernor.updateFromEngineStep(
                 currentState, taskQueue.size(), 0.0, learnedRules.size(),
@@ -1221,62 +1516,99 @@ public class AionEngine {
         int gen = generation;
         log.append("\n[STALL DETECTED] Cause: '").append(stallReason).append("'\n");
 
-        String lastInsight = currentState.isEmpty()
-                ? "No new insight"
-                : String.valueOf(currentState.get(currentState.size() - 1).get("insight"));
-        String synthesizedRule = "Gen " + gen + ": " + stallReason + " -> " + lastInsight;
-
-        double noveltyScore = computeNovelty(synthesizedRule);
-        double groundingScore = evaluator.getGroundingScore();
-        double couplingFactor = entropyGovernor.resonantCoupling;
-        TopologicalGradient.SignalEvaluation gradientEval = TopologicalGradient.evaluateSignal(
-                synthesizedRule, TopologicalGradient.CLUSTERS, groundingScore, couplingFactor);
-
-        if ("SELECTIVE_FOLDING".equals(gradientEval.action)) {
-            appendUniqueRule(synthesizedRule);
-            log.append(String.format(Locale.US,
-                    "[TOPOLOGICAL GRADIENT] SELECTIVE_FOLDING Force: +%.4f | Cluster: %s | Drift: %.4f | Novelty: %.3f\n",
-                    gradientEval.gradientForce, gradientEval.cluster, gradientEval.driftScore, noveltyScore));
-        } else if ("REPEL_ONTOLOGICAL_DRIFT".equals(gradientEval.action)) {
-            synthesizedRule = "[DRIFT_REPELLED Gen " + gen + "] " + truncate(synthesizedRule, 120);
-            log.append(String.format(Locale.US,
-                    "[TOPOLOGICAL GRADIENT] ONTOLOGICAL_DRIFT_REPELLED Drift: %.4f\n",
-                    gradientEval.driftScore));
-        } else {
-            synthesizedRule = "[NOISE_FILTERED Gen " + gen + "] " + truncate(synthesizedRule, 120);
-            log.append(String.format(Locale.US,
-                    "[TOPOLOGICAL GRADIENT] NOISE_REPELLED H=%.4f | Coherence=%.4f\n",
-                    gradientEval.entropy, gradientEval.coherence));
-        }
-
-        SemanticDriftMonitor.AnalysisResult driftReport = driftMonitor.analyzeCoherence(
-                synthesizedRule, "internal_reflection", gen);
-        List<AdaptiveHypothesisEngine.ProbeUpdate> updates =
-                driftMonitor.hypothesisEngine.probeAndUpdateHypotheses(gen, groundingScore);
-        for (AdaptiveHypothesisEngine.ProbeUpdate update : updates) {
-            if ("VALIDATED".equals(update.event)) {
-                String rule = "[CrystallizedWisdom] " + update.premise;
-                if (!learnedRules.contains(rule)) {
-                    learnedRules.add(rule);
-                    log.append("[ORGANISM REDEFINED] Wisdom assimilated: ").append(truncate(update.premise, 70)).append('\n');
+        String lastModelInsight = null;
+        for (int i = currentState.size() - 1; i >= 0; i--) {
+            Map<String, Object> entry = currentState.get(i);
+            if (INSIGHT_SOURCE_MODEL.equals(entry.get("insight_source"))) {
+                Object value = entry.get("insight");
+                if (value != null) {
+                    String candidate = String.valueOf(value).trim();
+                    if (!candidate.isEmpty() && !isFallbackTemplateText(candidate)) {
+                        lastModelInsight = candidate;
+                        break;
+                    }
                 }
             }
         }
 
-        lastOntologicalDrift = gradientEval.driftScore;
-        lastGradientForce = gradientEval.gradientForce;
+        double groundingScore = evaluator.getGroundingScore();
+        double couplingFactor = entropyGovernor.resonantCoupling;
+        String synthesizedRule;
+        double noveltyScore = 0.0;
+        TopologicalGradient.SignalEvaluation gradientEval = null;
+        SemanticDriftMonitor.AnalysisResult driftReport;
+        boolean modelBacked = lastModelInsight != null;
+        boolean ruleAccepted = false;
+
+        if (modelBacked) {
+            synthesizedRule = "Gen " + gen + ": " + stallReason + " -> " + lastModelInsight;
+            noveltyScore = computeNovelty(synthesizedRule);
+            gradientEval = TopologicalGradient.evaluateSignal(
+                    synthesizedRule, TopologicalGradient.CLUSTERS, groundingScore, couplingFactor);
+
+            if ("SELECTIVE_FOLDING".equals(gradientEval.action)) {
+                ruleAccepted = appendUniqueRule(synthesizedRule);
+                if (!ruleAccepted) {
+                    log.append("[TOPOLOGICAL GRADIENT] SELECTIVE_FOLDING, but the rule is already known; not stored again.\n");
+                } else {
+                    log.append(String.format(Locale.US,
+                            "[TOPOLOGICAL GRADIENT] SELECTIVE_FOLDING Force: +%.4f | Cluster: %s | Drift: %.4f | Novelty: %.3f\n",
+                            gradientEval.gradientForce, gradientEval.cluster, gradientEval.driftScore, noveltyScore));
+                }
+            } else if ("REPEL_ONTOLOGICAL_DRIFT".equals(gradientEval.action)) {
+                synthesizedRule = "[DRIFT_REPELLED Gen " + gen + "] " + truncate(synthesizedRule, 120);
+                log.append(String.format(Locale.US,
+                        "[TOPOLOGICAL GRADIENT] ONTOLOGICAL_DRIFT_REPELLED Drift: %.4f\n",
+                        gradientEval.driftScore));
+            } else {
+                synthesizedRule = "[NOISE_FILTERED Gen " + gen + "] " + truncate(synthesizedRule, 120);
+                log.append(String.format(Locale.US,
+                        "[TOPOLOGICAL GRADIENT] NOISE_REPELLED H=%.4f | Coherence=%.4f\n",
+                        gradientEval.entropy, gradientEval.coherence));
+            }
+
+            driftReport = driftMonitor.analyzeCoherence(synthesizedRule, "internal_reflection", gen);
+            lastOntologicalDrift = gradientEval.driftScore;
+            lastGradientForce = gradientEval.gradientForce;
+        } else {
+            synthesizedRule = "[No model insight in Gen " + gen + "]";
+            driftReport = new SemanticDriftMonitor.AnalysisResult();
+            driftReport.coherenceScore = 0.5;
+            driftReport.driftDelta = lastOntologicalDrift;
+            driftReport.adaptationAction = "NO_MODEL_INSIGHT";
+            log.append("[REFLECTION] No usable local-model insight in this cycle; fallback text is not stored as a rule.\n");
+        }
+
+        List<AdaptiveHypothesisEngine.ProbeUpdate> updates =
+                driftMonitor.hypothesisEngine.probeAndUpdateHypotheses(gen, groundingScore);
+        int validatedCount = 0;
+        for (AdaptiveHypothesisEngine.ProbeUpdate update : updates) {
+            if ("VALIDATED".equals(update.event)) {
+                if (isFallbackTemplateText(update.premise)) {
+                    continue;
+                }
+                String rule = "[CrystallizedWisdom] " + update.premise;
+                if (!isSemanticallyRedundant(rule, learnedRules, 0.78)) {
+                    learnedRules.add(rule);
+                    validatedCount++;
+                    log.append("[ORGANISM REDEFINED] Wisdom assimilated: ").append(truncate(update.premise, 70)).append('\n');
+                }
+            }
+        }
 
         Map<String, Object> cycleRecord = new HashMap<>();
         cycleRecord.put("generation", gen);
         cycleRecord.put("steps_count", currentState.size());
         cycleRecord.put("stall_reason", stallReason);
         cycleRecord.put("synthesized_rule", synthesizedRule);
-        cycleRecord.put("topological_action", gradientEval.action);
-        cycleRecord.put("gradient_force", gradientEval.gradientForce);
-        cycleRecord.put("drift_score", gradientEval.driftScore);
-        cycleRecord.put("coherence", gradientEval.coherence);
-        cycleRecord.put("cluster", gradientEval.cluster);
-        cycleRecord.put("gradient_type", gradientEval.gradientType);
+        cycleRecord.put("model_backed", modelBacked);
+        cycleRecord.put("rule_accepted", ruleAccepted);
+        cycleRecord.put("topological_action", gradientEval != null ? gradientEval.action : "NO_MODEL_INSIGHT");
+        cycleRecord.put("gradient_force", gradientEval != null ? gradientEval.gradientForce : 0.0);
+        cycleRecord.put("drift_score", gradientEval != null ? gradientEval.driftScore : lastOntologicalDrift);
+        cycleRecord.put("coherence", gradientEval != null ? gradientEval.coherence : 0.0);
+        cycleRecord.put("cluster", gradientEval != null ? gradientEval.cluster : "NONE");
+        cycleRecord.put("gradient_type", gradientEval != null ? gradientEval.gradientType : "NONE");
         cycleRecord.put("entropy", entropyGovernor.currentEntropy);
         cycleRecord.put("entropy_mode", entropyGovernor.mode);
         history.add(cycleRecord);
@@ -1287,8 +1619,8 @@ public class AionEngine {
 
         metaLearner.evaluateAndTune(
                 gen, driftReport.coherenceScore, lastOntologicalDrift,
-                lastDojoSuccess, updates.size(),
-                !"SELECTIVE_FOLDING".equals(gradientEval.action), noveltyScore);
+                lastDojoSuccess, validatedCount,
+                !modelBacked || !ruleAccepted, noveltyScore);
     }
 
     private double computeNovelty(String candidate) {
@@ -1324,10 +1656,12 @@ public class AionEngine {
         return result;
     }
 
-    private void appendUniqueRule(String rule) {
+    private boolean appendUniqueRule(String rule) {
         if (!isSemanticallyRedundant(rule, learnedRules, 0.78)) {
             learnedRules.add(rule);
+            return true;
         }
+        return false;
     }
 
     private boolean isSemanticallyRedundant(String candidate, List<String> existingRules, double threshold) {
@@ -1401,6 +1735,14 @@ public class AionEngine {
                 pruned++;
                 continue;
             }
+            if (isFallbackTemplateText(clean)) {
+                // Older versions stored heuristic fallback templates as rules; archive them.
+                if (!archivedRules.contains(clean)) {
+                    archivedRules.add(clean);
+                }
+                pruned++;
+                continue;
+            }
             if (isSemanticallyRedundant(clean, activeRules, 0.78)) {
                 archivedRules.add(clean);
                 pruned++;
@@ -1450,6 +1792,10 @@ public class AionEngine {
         return driftMonitor.hypothesisEngine.crystallized.size();
     }
 
+    public synchronized List<String> getRecentInsights() {
+        return new ArrayList<>(recentInsights);
+    }
+
     public boolean isCycleRunning() {
         return cycleRunning;
     }
@@ -1461,12 +1807,13 @@ public class AionEngine {
      */
     public synchronized void saveToFile(File file) throws Exception {
         JSONObject root = new JSONObject();
-        root.put("stateVersion", 1);
+        root.put("stateVersion", 2);
         root.put("goal", goal);
         root.put("generation", generation);
         root.put("learnedRules", new JSONArray(learnedRules));
         root.put("archivedRules", new JSONArray(archivedRules));
         root.put("userTasks", new JSONArray(userTasks));
+        root.put("recentInsights", new JSONArray(recentInsights));
         root.put("lastOntologicalDrift", lastOntologicalDrift);
         root.put("lastGradientForce", lastGradientForce);
         root.put("lastDojoSuccess", lastDojoSuccess);
@@ -1590,6 +1937,19 @@ public class AionEngine {
             if (tasks != null) {
                 for (int i = 0; i < tasks.length(); i++) {
                     e.userTasks.add(tasks.optString(i));
+                }
+            }
+            e.recentInsights.clear();
+            JSONArray recent = root.optJSONArray("recentInsights");
+            if (recent != null) {
+                for (int i = 0; i < recent.length(); i++) {
+                    String memory = recent.optString(i);
+                    if (memory != null && !memory.trim().isEmpty()) {
+                        e.recentInsights.add(memory);
+                    }
+                }
+                while (e.recentInsights.size() > MAX_RECENT_INSIGHTS) {
+                    e.recentInsights.remove(0);
                 }
             }
 

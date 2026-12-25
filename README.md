@@ -12,6 +12,22 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   `127.0.0.1:8080`; no network or cloud needed for inference.
 - Autonomous background evolution cycles via a foreground service (`EvolutionService`),
   restart after reboot (`BootReceiver`), persistent state (`EngineStore`).
+- The local model plans each cycle itself: a planner prompt generates the next
+  concrete tasks instead of the four fixed fallback tasks, and every insight
+  prompt carries a compact memory block (Axiom 0 summary, relevant/recent rules,
+  crystallized knowledge, recent model insights) persisted in the CFS state.
+- Only insights actually produced by the local model can become rules and trigger
+  notifications. Heuristic fallback text is never stored as a rule; legacy
+  template rules/hypotheses are archived or falsified during consolidation.
+- Persistent state stored as a CFS v1 image (`CfsStore`): the JSON state is
+  gzip-compressed into a Soul Record, so it takes significantly less space.
+  Legacy `aion-state.json` is migrated automatically.
+- Earthquake alarm mode (`EarthquakeMonitor`, port of the CosmOS
+  `earthquake_monitor.py`): USGS/EMSC feeds and the NOAA Kp-index, new M5.0+
+  quakes and resonance impacts are formatted as English posts and enqueued for
+  X and Facebook (`x_post_queue.json` / `fb_post_queue.json` in the app files
+  directory). Evolution status and rule reports can be enqueued the same way.
+  Like on the desktop, nothing is posted directly - no API tokens are stored.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -26,9 +42,11 @@ java/com/buddyapps/aievolutionengine/
   LlamaClient.java           HTTP client for /v1/chat/completions
   EvolutionService.java      Foreground service for autonomous cycles
   BootReceiver.java          Restarts the service after boot/update
-  EngineStore.java           Persistent state storage
+  EngineStore.java           Persistent state storage (CFS with JSON migration)
+  CfsStore.java              CFS v1 image writer/reader (gzip Soul Record)
+  EarthquakeMonitor.java     Earthquake/resonance alarms and post queues
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.3.apk  Prebuilt, signed APK (versionCode 14, versionName 2.3)
+dist/AION-Evolution-2.5.apk  Prebuilt, signed APK (versionCode 16, versionName 2.5)
 build-with-engine.sh         Builds base APK and bundles the native engine
 ```
 
@@ -56,7 +74,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.3.apk
+adb install -r dist/AION-Evolution-2.5.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
