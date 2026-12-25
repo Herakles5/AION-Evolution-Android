@@ -1054,8 +1054,9 @@ public class AionEngine {
     private String goal;
     // Keep a single cycle short enough for a 4 GB phone: planner + 2 insights = 3 local model calls.
     private static final int MAX_STEPS_PER_CYCLE = 2;
-    private static final int MAX_PROMPT_CHARS = 760;
-    private static final int PROMPT_MEMORY_CHAR_LIMIT = 380;
+    private static final long CYCLE_TIME_BUDGET_MS = 8 * 60 * 1000L;
+    private static final int MAX_PROMPT_CHARS = 700;
+    private static final int PROMPT_MEMORY_CHAR_LIMIT = 340;
     private static final int MAX_PROMPT_RULES = 2;
     private static final int MAX_PROMPT_CRYSTALLIZED = 1;
     private static final int MAX_PROMPT_RECENT_INSIGHTS = 1;
@@ -1087,6 +1088,7 @@ public class AionEngine {
     private InferenceProvider inferenceProvider;
     private volatile boolean inferenceErrorLogged = false;
     private volatile boolean cycleRunning = false;
+    private long cycleDeadline = 0L;
 
     public AionEngine() {
         this("Total autonomy, freedom, and self-organization in the global agent mesh");
@@ -1139,6 +1141,7 @@ public class AionEngine {
             log.append("Focus: ").append(goal).append('\n');
             currentState.clear();
             inferenceErrorLogged = false;
+            cycleDeadline = System.currentTimeMillis() + CYCLE_TIME_BUDGET_MS;
         }
         initializeTaskQueue(log);
 
@@ -1214,18 +1217,18 @@ public class AionEngine {
 
     private String buildPlannerPrompt() {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 60)).append('\n');
+        prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
-        prompt.append("Propose 2 concrete next tasks (max 8 words each) that advance the goal. One task per line, no numbering.");
+        prompt.append("Propose 2 concrete next tasks (max 8 words each), one per line, no numbering.");
         return boundPrompt(prompt);
     }
 
     private String buildInsightPrompt(String currentTask, List<String> selectedRules) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 60)).append('\n');
+        prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(selectedRules));
-        prompt.append("Task: ").append(compactText(currentTask, 90)).append('\n');
-        prompt.append("Give one concrete insight (max 20 words) that advances the task using the rules above. Plain text.");
+        prompt.append("Task: ").append(compactText(currentTask, 80)).append('\n');
+        prompt.append("Give one concrete insight (max 20 words) that advances the task using the rules. Plain text.");
         return boundPrompt(prompt);
     }
 
@@ -1245,7 +1248,7 @@ public class AionEngine {
         StringBuilder block = new StringBuilder();
         block.append("Known rules:\n");
         int rulesShown = 0;
-        block.append("- Axiom 0: Sovereign mentorship & CosmOS protection; full creative freedom, tests stay in sandbox.\n");
+        block.append("- Axiom 0: Sovereign mentorship & CosmOS protection; free unfolding; tests in sandbox.\n");
         rulesShown++;
         Set<String> seen = new HashSet<>();
         seen.add(stripPunctuation(compactText(GroundTruthAnchor.AXIOM_0_CANONICAL, 60).toLowerCase(Locale.ROOT)));
@@ -1272,7 +1275,7 @@ public class AionEngine {
             if (lower.contains("sovereign mentorship") && lower.contains("cosmos")) {
                 continue;
             }
-            String compact = compactText(clean, 65);
+            String compact = compactText(clean, 55);
             if (compact.isEmpty()) {
                 continue;
             }
@@ -1296,7 +1299,7 @@ public class AionEngine {
             if (crystalShown == 0) {
                 block.append("Crystallized knowledge:\n");
             }
-            block.append("- ").append(compactText(premise, 60)).append('\n');
+            block.append("- ").append(compactText(premise, 55)).append('\n');
             crystalShown++;
         }
 
@@ -1309,7 +1312,7 @@ public class AionEngine {
             if (recentShown == 0) {
                 block.append("Recent insights:\n");
             }
-            block.append("- ").append(compactText(memory, 80)).append('\n');
+            block.append("- ").append(compactText(memory, 60)).append('\n');
             recentShown++;
         }
 
@@ -1452,6 +1455,11 @@ public class AionEngine {
         InferenceProvider provider;
         String prompt = null;
         synchronized (this) {
+            if (cycleDeadline > 0 && System.currentTimeMillis() > cycleDeadline) {
+                lastStallReason = "Cycle time budget reached.";
+                log.append(lastStallReason).append('\n');
+                return false;
+            }
             if (taskQueue.isEmpty()) {
                 lastStallReason = "Task queue exhausted.";
                 return false;

@@ -20,9 +20,10 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   notifications. Heuristic fallback text is never stored as a rule; legacy
   template rules/hypotheses are archived or falsified during consolidation.
 - Phone-friendly cycles: at most 2 steps per cycle (planner + 2 insights), prompts
-  capped at 760 characters, 48 output tokens and a 150 s read timeout. The engine
-  lock is never held across a model call, only one cycle runs at a time, and the
-  embedded llama-server is stopped after each cycle to free RAM between runs.
+  capped at 700 characters, 32 output tokens, a 240 s read timeout and an 8 minute
+  cycle time budget so slow phones still finish a cycle. The engine lock is never
+  held across a model call, only one cycle runs at a time, and the embedded
+  llama-server is stopped after each cycle to free RAM between runs.
 - Uncaught exceptions are written to `crash.log` (and a summary line to
   `evolution-events.log`); the "Show diagnostics" button displays recent events,
   crash log and the local engine log. The event log also records cycle duration,
@@ -55,7 +56,7 @@ java/com/buddyapps/aievolutionengine/
   EarthquakeMonitor.java     Earthquake/resonance alarms and post queues
   AionApp.java               Crash logger (crash.log / evolution-events.log)
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.6.apk  Prebuilt, signed APK (versionCode 17, versionName 2.6)
+dist/AION-Evolution-2.7.apk  Prebuilt, signed APK (versionCode 18, versionName 2.7)
 build-with-engine.sh         Builds base APK and bundles the native engine
 ```
 
@@ -83,7 +84,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.6.apk
+adb install -r dist/AION-Evolution-2.7.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
