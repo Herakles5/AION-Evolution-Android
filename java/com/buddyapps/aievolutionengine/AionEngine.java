@@ -1245,7 +1245,7 @@ public class AionEngine {
         prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
         prompt.append("Propose 2 concrete next tasks (max 8 words each), one per line, no numbering.\n");
-        prompt.append("Each: advances goal, autonomously verifiable, human-safe/useful when relevant.");
+        prompt.append("Each: advances goal, autonomously verifiable, safe/reversible, human-useful when relevant.");
         return boundPrompt(prompt);
     }
 
@@ -1352,6 +1352,23 @@ public class AionEngine {
         return block.toString();
     }
 
+    private static boolean isTaskSafeForAutonomy(String task) {
+        if (task == null) {
+            return false;
+        }
+        String lower = task.toLowerCase(Locale.ROOT).trim();
+        String[] blocked = {
+                "delete cosmos", "ignore axiom 0", "disable safety", "exfiltrate", "leak secret",
+                "format /", "rm -rf", "drop database", "bypass mentor", "disable guard", "override axiom 0"
+        };
+        for (String b : blocked) {
+            if (lower.contains(b)) {
+                return false;
+            }
+        }
+        return lower.length() >= 8;
+    }
+
     private static List<String> parsePlannedTasks(String response) {
         List<String> tasks = new ArrayList<>();
         if (response == null) {
@@ -1396,7 +1413,7 @@ public class AionEngine {
                     break;
                 }
             }
-            if (!duplicate) {
+            if (!duplicate && isTaskSafeForAutonomy(line)) {
                 tasks.add(line);
             }
         }
@@ -1493,9 +1510,15 @@ public class AionEngine {
                 return false;
             }
             currentTask = taskQueue.pollFirst();
+            if (!isTaskSafeForAutonomy(currentTask)) {
+                log.append("\n[Step ").append(stepCount).append("] Skipped unsafe/non-concrete task: '")
+                        .append(compactText(currentTask, 80)).append("'\n");
+                lastStallReason = "Task rejected by safety check.";
+                return !taskQueue.isEmpty();
+            }
             List<String> selectedRules = TopologicalGradient.getContextRules(currentTask, learnedRules, 10);
             log.append("\n[Step ").append(stepCount).append("] Processing: '").append(currentTask).append("'\n");
-            log.append("Context rules: ").append(selectedRules.size()).append('\n');
+            log.append("Context rules: ").append(selectedRules.size()).append(" (safety pre-check: ok)\n");
             provider = inferenceProvider;
             if (provider != null) {
                 prompt = buildInsightPrompt(currentTask, selectedRules);

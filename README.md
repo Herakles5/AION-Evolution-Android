@@ -72,6 +72,9 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Live evolution monitor (v2.15): `MainActivity` shows a graphical in-app monitor
   (`LiveMonitorView`, Canvas, no external libs) with generation/rules/crystals/history/
   avg confidence and a rules-per-generation chart refreshed live.
+- Autonomy safety gate (v2.16): planned/executed tasks pass a local safety pre-check
+  (`isTaskSafeForAutonomy`) before they run; unsafe or non-concrete self-chosen tasks
+  are skipped and logged, so autonomous starts stay within safe/reversible bounds.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -95,7 +98,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.15.apk Prebuilt, signed APK (versionCode 26, versionName 2.15)
+dist/AION-Evolution-2.16.apk Prebuilt, signed APK (versionCode 27, versionName 2.16)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -124,7 +127,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.15.apk
+adb install -r dist/AION-Evolution-2.16.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
