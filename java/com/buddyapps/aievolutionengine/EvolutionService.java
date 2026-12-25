@@ -78,6 +78,7 @@ public class EvolutionService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        KnowledgeHubServer.start(this);
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         createChannels();
 

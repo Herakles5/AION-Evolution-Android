@@ -23,6 +23,7 @@ public class AionApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        KnowledgeHubServer.start(this);
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             try {

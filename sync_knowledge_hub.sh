@@ -3,21 +3,63 @@
 # knowledge hub of the desktop repo: <repo>/knowledge_hub/android_outbox/.
 # Way 3: GitHub sync without same Wi-Fi.
 #
-# Usage: sync_knowledge_hub.sh <packets_dir> [--push]
-#   packets_dir : folder with the JSON packets exported by the Android app,
-#                 e.g. build/knowledge_hub/android_outbox (pulled from the phone)
-#   --push      : commit and push the hub repo after copying
+# Usage: sync_knowledge_hub.sh [<packets_dir>|--device] [--push]
+#   (no source / --device): fetch the packets from the AION Evolution app's local
+#                           bridge (http://127.0.0.1:8099/knowledge_hub/android_outbox/)
+#   packets_dir           : folder with exported JSON packets (e.g. copied from phone)
+#   --push                : commit and push the hub repo after copying
 #
-# Env overrides: KNOWLEDGE_HUB_REPO, KNOWLEDGE_HUB_BRANCH, KNOWLEDGE_HUB_WORKDIR
+# Env overrides: KNOWLEDGE_HUB_REPO, KNOWLEDGE_HUB_BRANCH, KNOWLEDGE_HUB_WORKDIR,
+#                KNOWLEDGE_HUB_DEVICE_URL
 set -euo pipefail
-PACKETS_DIR=${1:?usage: sync_knowledge_hub.sh <packets_dir> [--push]}
-PUSH=${2:-}
-if [ -d "$PACKETS_DIR" ]; then
-  PACKETS_DIR=$(cd "$PACKETS_DIR" && pwd)
-fi
+SOURCE="--device"
+PUSH=""
+for arg in "$@"; do
+  case "$arg" in
+    --push) PUSH="--push" ;;
+    --device) SOURCE="--device" ;;
+    *) SOURCE="$arg" ;;
+  esac
+done
+
 HUB_REPO_URL=${KNOWLEDGE_HUB_REPO:-https://github.com/Herakles5/AI-Desktop-evolution-engine.git}
 HUB_BRANCH=${KNOWLEDGE_HUB_BRANCH:-aion-live-2026-12-25}
 WORK=${KNOWLEDGE_HUB_WORKDIR:-/tmp/aion-knowledge-hub}
+DEVICE_URL=${KNOWLEDGE_HUB_DEVICE_URL:-http://127.0.0.1:8099}
+BASE_URL="$DEVICE_URL/knowledge_hub/android_outbox"
+
+STAGING=""
+if [ "$SOURCE" = "--device" ]; then
+  STAGING=$(mktemp -d)
+  trap 'rm -rf "$STAGING"' EXIT
+  if ! curl -fsS --max-time 5 "$BASE_URL/" -o "$STAGING/index.json"; then
+    echo "Android knowledge bridge not reachable at $BASE_URL/ (is AION Evolution running?)" >&2
+    exit 1
+  fi
+  names=$(python3 - "$STAGING/index.json" <<'PY'
+import json, sys
+try:
+    data = json.load(open(sys.argv[1], encoding='utf-8'))
+except Exception:
+    data = []
+print("\n".join(n for n in data if isinstance(n, str) and n.endswith('.json') and '/' not in n and '..' not in n))
+PY
+)
+  fetched=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if curl -fsS --max-time 10 "$BASE_URL/$name" -o "$STAGING/$name"; then
+      fetched=$((fetched + 1))
+    fi
+  done <<< "$names"
+  echo "Fetched $fetched packet(s) from device bridge $BASE_URL/"
+  PACKETS_DIR="$STAGING"
+else
+  PACKETS_DIR=${SOURCE:?usage: sync_knowledge_hub.sh [<packets_dir>|--device] [--push]}
+  if [ -d "$PACKETS_DIR" ]; then
+    PACKETS_DIR=$(cd "$PACKETS_DIR" && pwd)
+  fi
+fi
 
 if [ ! -d "$WORK/.git" ]; then
   git clone -q --branch "$HUB_BRANCH" --single-branch "$HUB_REPO_URL" "$WORK"
@@ -32,6 +74,9 @@ if [ -d "$PACKETS_DIR" ]; then
   for f in "$PACKETS_DIR"/*.json; do
     [ -e "$f" ] || continue
     name=$(basename "$f")
+    if [ "$name" = "index.json" ]; then
+      continue
+    fi
     if [ ! -f "knowledge_hub/android_outbox/$name" ]; then
       cp "$f" "knowledge_hub/android_outbox/$name"
       copied=$((copied + 1))

@@ -57,6 +57,11 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   copies the packets into the shared desktop repo (`AI-Desktop-evolution-engine`,
   branch `aion-live-2026-12-25`, `knowledge_hub/android_outbox/`) and pushes them;
   the desktop monitor then reports Android packets > 0 and imports them.
+- Local packet bridge (`KnowledgeHubServer`, v2.13): the app serves its outbox on
+  loopback `http://127.0.0.1:8099/` (`/health`, `/knowledge_hub/android_outbox/`,
+  `/knowledge_hub/android_outbox/<name>.json`) so `sync_knowledge_hub.sh --device`
+  can fetch packets while the app process is running, without adb or broad storage
+  permissions. Loopback only; never exposed to the network.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -80,7 +85,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.12.apk Prebuilt, signed APK (versionCode 23, versionName 2.12)
+dist/AION-Evolution-2.13.apk Prebuilt, signed APK (versionCode 24, versionName 2.13)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -109,7 +114,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.12.apk
+adb install -r dist/AION-Evolution-2.13.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

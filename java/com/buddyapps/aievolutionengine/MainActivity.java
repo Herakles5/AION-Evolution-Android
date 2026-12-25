@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        KnowledgeHubServer.start(this);
         getExternalFilesDir(null);
         engine = EngineStore.get(this);
 
