@@ -1052,14 +1052,17 @@ public class AionEngine {
     }
 
     private String goal;
-    private final int maxStepsPerCycle = 6;
-    private static final int PROMPT_MEMORY_CHAR_LIMIT = 680;
-    private static final int MAX_PROMPT_RULES = 3;
-    private static final int MAX_PROMPT_CRYSTALLIZED = 2;
+    // Keep a single cycle short enough for a 4 GB phone: planner + 2 insights = 3 local model calls.
+    private static final int MAX_STEPS_PER_CYCLE = 2;
+    private static final int MAX_PROMPT_CHARS = 760;
+    private static final int PROMPT_MEMORY_CHAR_LIMIT = 380;
+    private static final int MAX_PROMPT_RULES = 2;
+    private static final int MAX_PROMPT_CRYSTALLIZED = 1;
     private static final int MAX_PROMPT_RECENT_INSIGHTS = 1;
     private static final int MAX_RECENT_INSIGHTS = 6;
     private static final int MAX_INSIGHT_CHARS = 500;
     private static final int MAX_PLANNED_TASKS = 3;
+    public static final String CYCLE_SKIPPED_PREFIX = "[CYCLE SKIPPED]";
     public static final String INSIGHT_SOURCE_MODEL = "model";
     public static final String INSIGHT_SOURCE_HEURISTIC = "heuristic";
     private int generation = 0;
@@ -1082,7 +1085,7 @@ public class AionEngine {
     private boolean lastDojoSuccess = true;
     private String lastStallReason = "Unknown";
     private InferenceProvider inferenceProvider;
-    private boolean inferenceErrorLogged = false;
+    private volatile boolean inferenceErrorLogged = false;
     private volatile boolean cycleRunning = false;
 
     public AionEngine() {
@@ -1107,8 +1110,19 @@ public class AionEngine {
         this.inferenceProvider = provider;
     }
 
-    public synchronized String runCycle() {
-        cycleRunning = true;
+    /**
+     * Runs one evolution cycle. The engine monitor is only held for short state
+     * updates, never while waiting for the local model, so the UI and the
+     * background service stay responsive even during a long model call.
+     * Only one cycle can run at a time; concurrent calls return immediately.
+     */
+    public String runCycle() {
+        synchronized (this) {
+            if (cycleRunning) {
+                return CYCLE_SKIPPED_PREFIX + " An evolution cycle is already running.\n";
+            }
+            cycleRunning = true;
+        }
         try {
             return runCycleInternal();
         } finally {
@@ -1118,57 +1132,73 @@ public class AionEngine {
 
     private String runCycleInternal() {
         StringBuilder log = new StringBuilder();
-        int targetGeneration = generation + 1;
-        log.append("=== AION NEXUS: GENERATION ").append(generation)
-                .append(" -> ").append(targetGeneration).append(" ===\n");
-        log.append("Focus: ").append(goal).append('\n');
-
-        currentState.clear();
-        inferenceErrorLogged = false;
+        synchronized (this) {
+            int targetGeneration = generation + 1;
+            log.append("=== AION NEXUS: GENERATION ").append(generation)
+                    .append(" -> ").append(targetGeneration).append(" ===\n");
+            log.append("Focus: ").append(goal).append('\n');
+            currentState.clear();
+            inferenceErrorLogged = false;
+        }
         initializeTaskQueue(log);
 
         boolean unfolding = true;
         int step = 1;
-        lastStallReason = "Unknown";
+        synchronized (this) {
+            lastStallReason = "Unknown";
+        }
         while (unfolding) {
             unfolding = unfoldStep(step, log);
             step++;
         }
 
-        analyzeCycle(lastStallReason, log);
-        pruneAndConsolidateRules(log);
-        log.append("=== Generation ").append(generation).append(" completed ===\n");
+        synchronized (this) {
+            analyzeCycle(lastStallReason, log);
+            pruneAndConsolidateRules(log);
+            log.append("=== Generation ").append(generation).append(" completed ===\n");
+        }
         return log.toString();
     }
 
     private void initializeTaskQueue(StringBuilder log) {
-        taskQueue.clear();
-        recentOutputHashes.clear();
-        taskQueue.addAll(userTasks);
+        synchronized (this) {
+            taskQueue.clear();
+            recentOutputHashes.clear();
+            taskQueue.addAll(userTasks);
+        }
+        // The planner call runs the local model, so it must happen outside the engine lock.
         List<String> planned = planTasksWithModel(log);
-        if (!planned.isEmpty()) {
-            for (String task : planned) {
-                if (!taskQueue.contains(task) && taskQueue.size() < 10) {
-                    taskQueue.add(task);
-                    log.append("[PLANNER] Model task: ").append(task).append('\n');
+        synchronized (this) {
+            if (!planned.isEmpty()) {
+                for (String task : planned) {
+                    if (!taskQueue.contains(task) && taskQueue.size() < 10) {
+                        taskQueue.add(task);
+                        log.append("[PLANNER] Model task: ").append(task).append('\n');
+                    }
                 }
+            } else {
+                log.append("[PLANNER] No usable model tasks; using built-in fallback tasks.\n");
+                taskQueue.add("Requirements analysis for '" + compactText(goal, 80) + "' considering " + learnedRules.size() + " learned rules.");
+                taskQueue.add("Synthesize critical system parameters and identify structural bottlenecks.");
+                taskQueue.add("Multi-agent network interaction: Discourse on optimization hypotheses with external peers.");
+                taskQueue.add("Execution of optimization and empirical exploration measures.");
             }
-        } else {
-            log.append("[PLANNER] No usable model tasks; using built-in fallback tasks.\n");
-            taskQueue.add("Requirements analysis for '" + compactText(goal, 80) + "' considering " + learnedRules.size() + " learned rules.");
-            taskQueue.add("Synthesize critical system parameters and identify structural bottlenecks.");
-            taskQueue.add("Multi-agent network interaction: Discourse on optimization hypotheses with external peers.");
-            taskQueue.add("Execution of optimization and empirical exploration measures.");
         }
     }
 
     private List<String> planTasksWithModel(StringBuilder log) {
         List<String> planned = new ArrayList<>();
-        if (inferenceProvider == null) {
-            return planned;
+        InferenceProvider provider;
+        String prompt;
+        synchronized (this) {
+            provider = inferenceProvider;
+            if (provider == null) {
+                return planned;
+            }
+            prompt = buildPlannerPrompt();
         }
         try {
-            String reply = inferenceProvider.complete(buildPlannerPrompt());
+            String reply = provider.complete(prompt);
             planned = parsePlannedTasks(reply);
             if (planned.isEmpty() && reply != null && !reply.trim().isEmpty()) {
                 log.append("[PLANNER] Model reply contained no usable task lines.\n");
@@ -1184,28 +1214,27 @@ public class AionEngine {
 
     private String buildPlannerPrompt() {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 100)).append('\n');
+        prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 60)).append('\n');
         prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
-        prompt.append("Propose 2 concrete next tasks (max 12 words each) that advance the goal and test open questions. One task per line, no numbering.");
+        prompt.append("Propose 2 concrete next tasks (max 8 words each) that advance the goal. One task per line, no numbering.");
         return boundPrompt(prompt);
     }
 
     private String buildInsightPrompt(String currentTask, List<String> selectedRules) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 100)).append('\n');
+        prompt.append("AION NEXUS cognitive module. Goal: ").append(compactText(goal, 60)).append('\n');
         prompt.append(buildMemoryBlock(selectedRules));
-        prompt.append("Task: ").append(compactText(currentTask, 130)).append('\n');
-        prompt.append("Give one concise, concrete insight (max 30 words) that advances the task and builds on the rules and knowledge above. Plain text.");
+        prompt.append("Task: ").append(compactText(currentTask, 90)).append('\n');
+        prompt.append("Give one concrete insight (max 20 words) that advances the task using the rules above. Plain text.");
         return boundPrompt(prompt);
     }
 
     private static String boundPrompt(StringBuilder prompt) {
-        // The bundled llama-server runs with -c 512, so prompt + 64 output tokens must stay below that.
-        final int maxPromptChars = 1150;
-        if (prompt.length() <= maxPromptChars) {
+        // The bundled llama-server runs with -c 512 and is slow on a 4 GB phone, so prompts stay short.
+        if (prompt.length() <= MAX_PROMPT_CHARS) {
             return prompt.toString();
         }
-        return prompt.substring(0, maxPromptChars);
+        return prompt.substring(0, MAX_PROMPT_CHARS);
     }
 
     /**
@@ -1243,7 +1272,7 @@ public class AionEngine {
             if (lower.contains("sovereign mentorship") && lower.contains("cosmos")) {
                 continue;
             }
-            String compact = compactText(clean, 82);
+            String compact = compactText(clean, 65);
             if (compact.isEmpty()) {
                 continue;
             }
@@ -1267,7 +1296,7 @@ public class AionEngine {
             if (crystalShown == 0) {
                 block.append("Crystallized knowledge:\n");
             }
-            block.append("- ").append(compactText(premise, 80)).append('\n');
+            block.append("- ").append(compactText(premise, 60)).append('\n');
             crystalShown++;
         }
 
@@ -1280,7 +1309,7 @@ public class AionEngine {
             if (recentShown == 0) {
                 block.append("Recent insights:\n");
             }
-            block.append("- ").append(compactText(memory, 100)).append('\n');
+            block.append("- ").append(compactText(memory, 80)).append('\n');
             recentShown++;
         }
 
@@ -1419,97 +1448,117 @@ public class AionEngine {
     }
 
     private boolean unfoldStep(int stepCount, StringBuilder log) {
-        if (taskQueue.isEmpty()) {
-            lastStallReason = "Task queue exhausted.";
-            return false;
+        String currentTask;
+        InferenceProvider provider;
+        String prompt = null;
+        synchronized (this) {
+            if (taskQueue.isEmpty()) {
+                lastStallReason = "Task queue exhausted.";
+                return false;
+            }
+            currentTask = taskQueue.pollFirst();
+            List<String> selectedRules = TopologicalGradient.getContextRules(currentTask, learnedRules, 10);
+            log.append("\n[Step ").append(stepCount).append("] Processing: '").append(currentTask).append("'\n");
+            log.append("Context rules: ").append(selectedRules.size()).append('\n');
+            provider = inferenceProvider;
+            if (provider != null) {
+                prompt = buildInsightPrompt(currentTask, selectedRules);
+            }
         }
-        String currentTask = taskQueue.pollFirst();
-        List<String> selectedRules = TopologicalGradient.getContextRules(currentTask, learnedRules, 10);
-        log.append("\n[Step ").append(stepCount).append("] Processing: '").append(currentTask).append("'\n");
-        log.append("Context rules: ").append(selectedRules.size()).append('\n');
 
-        String insight = "Autonomous heuristic iteration: Task '" + currentTask
-                + "' processed considering " + learnedRules.size() + " core rules.";
-        boolean modelInsight = false;
-
-        if (inferenceProvider != null) {
+        // The slow local model call runs completely outside the engine lock.
+        String llmInsight = null;
+        Exception modelError = null;
+        if (provider != null) {
             try {
-                String llmInsight = inferenceProvider.complete(buildInsightPrompt(currentTask, selectedRules));
-                String clean = sanitizeModelInsight(llmInsight);
-                if (clean != null) {
-                    insight = clean;
+                llmInsight = provider.complete(prompt);
+            } catch (Exception e) {
+                modelError = e;
+            }
+        }
+
+        boolean modelInsight = false;
+        String cleanInsight = null;
+        if (provider != null) {
+            if (modelError != null) {
+                if (!inferenceErrorLogged) {
+                    log.append("  Local model unavailable: ").append(modelError.getMessage()).append('\n');
+                    inferenceErrorLogged = true;
+                }
+            } else {
+                cleanInsight = sanitizeModelInsight(llmInsight);
+                if (cleanInsight != null) {
                     modelInsight = true;
-                    rememberInsight(clean);
                 } else if (llmInsight == null || llmInsight.trim().isEmpty()) {
                     log.append("  Local model returned an empty reply.\n");
                 } else {
                     log.append("  Local model reply was unusable (too short, prompt echo or template-like).\n");
                 }
-            } catch (Exception e) {
-                if (!inferenceErrorLogged) {
-                    log.append("  Local model unavailable: ").append(e.getMessage()).append('\n');
-                    inferenceErrorLogged = true;
+            }
+        }
+
+        synchronized (this) {
+            String insight = modelInsight
+                    ? cleanInsight
+                    : "Autonomous heuristic iteration: Task '" + currentTask
+                    + "' processed considering " + learnedRules.size() + " core rules.";
+            if (modelInsight) {
+                rememberInsight(insight);
+            }
+            String insightSource = modelInsight ? INSIGHT_SOURCE_MODEL : INSIGHT_SOURCE_HEURISTIC;
+
+            List<String> newSubtasks = new ArrayList<>();
+            boolean goalAchieved = stepCount >= MAX_STEPS_PER_CYCLE;
+            double rawInfoGain = Math.max(0.1, 1.0 - stepCount * 0.2);
+            if (stepCount == 1) {
+                if (modelInsight) {
+                    newSubtasks.add("Verify or falsify the insight: '" + compactText(insight, 55) + "'");
+                } else {
+                    String shortTask = currentTask.length() > 30 ? currentTask.substring(0, 30) : currentTask;
+                    newSubtasks.add("Deep verification of '" + shortTask + "...'");
                 }
             }
-        }
-        String insightSource = modelInsight ? INSIGHT_SOURCE_MODEL : INSIGHT_SOURCE_HEURISTIC;
 
-        List<String> newSubtasks = new ArrayList<>();
-        boolean goalAchieved = stepCount >= 4;
-        double rawInfoGain = Math.max(0.1, 1.0 - stepCount * 0.2);
-        if (stepCount == 1) {
+            double grounding = evaluator.computeGroundingScore(insight, rawInfoGain, null);
+            for (String subtask : newSubtasks) {
+                if (!taskQueue.contains(subtask) && taskQueue.size() < 10) {
+                    taskQueue.add(subtask);
+                    log.append("  + Enqueued new subtask: '").append(subtask).append("'\n");
+                }
+            }
+
+            Map<String, Object> stepEntry = new HashMap<>();
+            stepEntry.put("step", stepCount);
+            stepEntry.put("task", currentTask);
+            stepEntry.put("insight", insight);
+            stepEntry.put("insight_source", insightSource);
+            stepEntry.put("info_gain", grounding);
+            currentState.add(stepEntry);
             if (modelInsight) {
-                newSubtasks.add("Verify or falsify the insight: '" + compactText(insight, 55) + "'");
+                log.append(" -> Insight [model]: ").append(insight).append('\n');
             } else {
-                String shortTask = currentTask.length() > 30 ? currentTask.substring(0, 30) : currentTask;
-                newSubtasks.add("Deep verification of '" + shortTask + "...'");
+                log.append(" -> Insight [fallback, not stored as a rule]: ").append(insight).append('\n');
             }
-        }
 
-        double grounding = evaluator.computeGroundingScore(insight, rawInfoGain, null);
-        for (String subtask : newSubtasks) {
-            if (!taskQueue.contains(subtask) && taskQueue.size() < 10) {
-                taskQueue.add(subtask);
-                log.append("  + Enqueued new subtask: '").append(subtask).append("'\n");
+            entropyGovernor.updateFromEngineStep(
+                    currentState, taskQueue.size(), 0.0, learnedRules.size(),
+                    lastOntologicalDrift, lastGradientForce);
+            log.append(" ").append(entropyGovernor.getStatusBanner()).append('\n');
+
+            if (goalAchieved) {
+                lastStallReason = "Primary objective successfully completed.";
+                return false;
             }
-        }
 
-        Map<String, Object> stepEntry = new HashMap<>();
-        stepEntry.put("step", stepCount);
-        stepEntry.put("task", currentTask);
-        stepEntry.put("insight", insight);
-        stepEntry.put("insight_source", insightSource);
-        stepEntry.put("info_gain", grounding);
-        currentState.add(stepEntry);
-        if (modelInsight) {
-            log.append(" -> Insight [model]: ").append(insight).append('\n');
-        } else {
-            log.append(" -> Insight [fallback, not stored as a rule]: ").append(insight).append('\n');
+            String contentHash = Integer.toHexString(insight.hashCode());
+            if (recentOutputHashes.contains(contentHash) || grounding < 0.15) {
+                lastStallReason = "Convergence reached: No significant new information gained.";
+                log.append(lastStallReason).append('\n');
+                return false;
+            }
+            recentOutputHashes.add(contentHash);
+            return true;
         }
-
-        entropyGovernor.updateFromEngineStep(
-                currentState, taskQueue.size(), 0.0, learnedRules.size(),
-                lastOntologicalDrift, lastGradientForce);
-        log.append(" ").append(entropyGovernor.getStatusBanner()).append('\n');
-
-        if (goalAchieved) {
-            lastStallReason = "Primary objective successfully completed.";
-            return false;
-        }
-        if (stepCount >= maxStepsPerCycle) {
-            lastStallReason = "Cycle step limit (" + maxStepsPerCycle + ") reached.";
-            log.append(lastStallReason).append('\n');
-            return false;
-        }
-
-        String contentHash = Integer.toHexString(insight.hashCode());
-        if (recentOutputHashes.contains(contentHash) || grounding < 0.15) {
-            lastStallReason = "Convergence reached: No significant new information gained.";
-            log.append(lastStallReason).append('\n');
-            return false;
-        }
-        recentOutputHashes.add(contentHash);
-        return true;
     }
 
     private void analyzeCycle(String stallReason, StringBuilder log) {

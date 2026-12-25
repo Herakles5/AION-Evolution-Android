@@ -92,6 +92,10 @@ public class LocalServer {
                 builder.environment().put("LD_LIBRARY_PATH", nativeDir.getAbsolutePath());
                 builder.redirectErrorStream(true);
                 File log = new File(context.getFilesDir(), "llama-server.log");
+                if (log.length() > 512 * 1024) {
+                    //noinspection ResultOfMethodCallIgnored
+                    log.delete();
+                }
                 builder.redirectOutput(ProcessBuilder.Redirect.appendTo(log));
                 process = builder.start();
             }

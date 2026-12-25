@@ -187,14 +187,22 @@ public class EvolutionService extends Service {
                     prefs.edit().putString(KEY_LAST_EVENT, "Engine error: " + serverError).apply();
                     updateStatusNotification("Engine error: " + serverError);
                     appendEventLog("Engine error: " + serverError);
+                    LocalServer.stop();
                 } else {
-                    runSingleCycle(prefs);
+                    boolean ranCycle = runSingleCycle(prefs);
+                    if (ranCycle) {
+                        // Free the model memory between cycles so Android does not kill
+                        // the app under memory pressure while idle.
+                        LocalServer.stop();
+                        appendEventLog("Local engine stopped after cycle to free memory");
+                    }
                 }
             } catch (Throwable t) {
                 Log.e(TAG, "Error in autonomous cycle", t);
                 prefs.edit().putString(KEY_LAST_EVENT, "Error: " + t).apply();
                 updateStatusNotification("Cycle error: " + t);
-                appendEventLog("Error: " + t);
+                appendEventLog("Error: " + t + " | " + stackSummary(t));
+                LocalServer.stop();
             } finally {
                 releaseWakeLock();
             }
@@ -221,15 +229,27 @@ public class EvolutionService extends Service {
         Log.i(TAG, "Autonomous evolution cycle stopped");
     }
 
-    private void runSingleCycle(SharedPreferences prefs) {
+    private boolean runSingleCycle(SharedPreferences prefs) {
         AionEngine engine = EngineStore.get(this);
+        if (engine.isCycleRunning()) {
+            appendEventLog(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())
+                    + " | Cycle skipped: another evolution cycle is already running");
+            return false;
+        }
         engine.setInferenceProvider(new LlamaClient(LocalServer.BASE_URL));
 
         List<String> rulesBefore = engine.getLearnedRules();
         int generationBefore = engine.getGeneration();
         int crystallizedBefore = engine.getCrystallizedCount();
 
+        long cycleStart = System.currentTimeMillis();
         String cycleLog = engine.runCycle();
+        long cycleSeconds = (System.currentTimeMillis() - cycleStart) / 1000L;
+        if (cycleLog != null && cycleLog.startsWith(AionEngine.CYCLE_SKIPPED_PREFIX)) {
+            appendEventLog(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())
+                    + " | Cycle skipped: another evolution cycle is already running");
+            return false;
+        }
         EngineStore.saveIfCurrent(this, engine);
 
         List<String> rulesAfter = engine.getLearnedRules();
@@ -246,7 +266,8 @@ public class EvolutionService extends Service {
 
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         StringBuilder event = new StringBuilder();
-        event.append(stamp).append(" | Gen ").append(generationBefore).append(" -> ").append(generationAfter);
+        event.append(stamp).append(" | Gen ").append(generationBefore).append(" -> ").append(generationAfter)
+                .append(" | ").append(cycleSeconds).append("s");
         if (!newRules.isEmpty()) {
             event.append(" | +").append(newRules.size()).append(" rule(s)");
             for (String rule : newRules) {
@@ -316,13 +337,30 @@ public class EvolutionService extends Service {
             final int monitorCrystallized = crystallizedDelta;
             final boolean monitorHasNews = hasNews;
             new Thread(() -> {
-                EarthquakeMonitor.runCheck(this);
-                if (monitorHasNews) {
-                    EarthquakeMonitor.queueEvolutionReport(this, monitorEngine, monitorNewRules,
-                            monitorGenBefore, monitorGenAfter, monitorCrystallized);
+                try {
+                    EarthquakeMonitor.runCheck(this);
+                    if (monitorHasNews) {
+                        EarthquakeMonitor.queueEvolutionReport(this, monitorEngine, monitorNewRules,
+                                monitorGenBefore, monitorGenAfter, monitorCrystallized);
+                    }
+                } catch (Throwable t) {
+                    // Never let a background helper crash the whole app process.
+                    Log.e(TAG, "Earthquake monitor error", t);
+                    appendEventLog("Earthquake monitor error: " + t);
                 }
             }, "aion-earthquake").start();
         }
+        return true;
+    }
+
+    private static String stackSummary(Throwable t) {
+        StringBuilder out = new StringBuilder();
+        StackTraceElement[] trace = t.getStackTrace();
+        int limit = Math.min(trace.length, 6);
+        for (int i = 0; i < limit; i++) {
+            out.append(" at ").append(trace[i]);
+        }
+        return out.toString();
     }
 
     private int currentGeneration() {

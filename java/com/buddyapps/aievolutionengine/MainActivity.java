@@ -155,6 +155,11 @@ public class MainActivity extends Activity {
         actionButtons.add(rulesButton);
         content.addView(rulesButton);
 
+        Button diagnosticsButton = new Button(this);
+        diagnosticsButton.setText("Show diagnostics");
+        diagnosticsButton.setOnClickListener(v -> showDiagnostics());
+        content.addView(diagnosticsButton);
+
         earthquakeButton = new Button(this);
         updateEarthquakeButton();
         earthquakeButton.setOnClickListener(v -> toggleEarthquake());
@@ -290,22 +295,43 @@ public class MainActivity extends Activity {
 
     private void startCycle() {
         final AionEngine currentEngine = EngineStore.get(this);
+        if (currentEngine.isCycleRunning()) {
+            appendLog("An evolution cycle is already running. Please wait until it finishes.");
+            return;
+        }
         final int myCycle = ++cycleCounter;
-        currentEngine.setInferenceProvider(new LlamaClient(serverUrl()));
+        final String url = serverUrl();
         setActionsEnabled(false);
+        appendLog("Evolution cycle started. The local model is planning and evaluating tasks; this can take a few minutes.");
         new Thread(() -> {
-            String result;
-            String serverError = LocalServer.ensureRunning(MainActivity.this);
+            StringBuilder result = new StringBuilder();
+            boolean ranCycle = false;
             try {
-                result = currentEngine.runCycle();
-                EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
+                // Never call engine methods on the UI thread; the engine itself also
+                // keeps its lock free during model calls.
+                currentEngine.setInferenceProvider(new LlamaClient(url));
+                String serverError = LocalServer.ensureRunning(MainActivity.this);
+                String cycleResult = currentEngine.runCycle();
+                if (cycleResult != null && cycleResult.startsWith(AionEngine.CYCLE_SKIPPED_PREFIX)) {
+                    result.append("Another evolution cycle was already running; nothing was changed.");
+                } else {
+                    ranCycle = true;
+                    result.append(cycleResult);
+                    EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
+                }
+                if (serverError != null) {
+                    result.insert(0, serverError + "\n");
+                }
             } catch (Throwable t) {
-                result = "Error in evolution cycle: " + t;
+                result.append("Error in evolution cycle: ").append(t);
+            } finally {
+                if (ranCycle) {
+                    // Release the local model memory after the cycle.
+                    LocalServer.stop();
+                    result.append("\nLocal engine stopped to free memory.");
+                }
             }
-            if (serverError != null) {
-                result = serverError + "\n" + result;
-            }
-            final String finalResult = result;
+            final String finalResult = result.toString();
             runOnUiThread(() -> {
                 if (myCycle != cycleCounter || isFinishing() || isDestroyed()) {
                     return;
@@ -314,7 +340,7 @@ public class MainActivity extends Activity {
                 updateStatus();
                 setActionsEnabled(true);
             });
-        }).start();
+        }, "aion-manual-cycle").start();
     }
 
     private void testLocalModel() {
@@ -355,13 +381,61 @@ public class MainActivity extends Activity {
             appendLog("Earthquake alarm enabled. Checking for new M5.0+ quakes and queuing an evolution status report (X and Facebook queues).");
             final AionEngine current = EngineStore.get(this);
             new Thread(() -> {
-                EarthquakeMonitor.runCheck(MainActivity.this);
-                EarthquakeMonitor.queueEvolutionReport(MainActivity.this, current,
-                        new ArrayList<String>(), current.getGeneration(), current.getGeneration(), 0);
-            }).start();
+                try {
+                    EarthquakeMonitor.runCheck(MainActivity.this);
+                    EarthquakeMonitor.queueEvolutionReport(MainActivity.this, current,
+                            new ArrayList<String>(), current.getGeneration(), current.getGeneration(), 0);
+                } catch (Throwable t) {
+                    runOnUiThread(() -> appendLog("Earthquake monitor error: " + t));
+                }
+            }, "aion-earthquake-manual").start();
         } else {
             appendLog("Earthquake alarm disabled. No new posts will be queued.");
         }
+    }
+
+    private void showDiagnostics() {
+        new Thread(() -> {
+            StringBuilder out = new StringBuilder();
+            java.io.File filesDir = getFilesDir();
+            out.append("== evolution-events.log (last 25 lines) ==\n");
+            out.append(tailLines(new java.io.File(filesDir, "evolution-events.log"), 25));
+            java.io.File crash = new java.io.File(filesDir, "crash.log");
+            if (crash.isFile()) {
+                out.append("\n== crash.log (last 40 lines) ==\n");
+                out.append(tailLines(crash, 40));
+            } else {
+                out.append("\n== crash.log ==\nNo crash recorded.\n");
+            }
+            out.append("\n== llama-server.log (last 20 lines) ==\n");
+            out.append(tailLines(new java.io.File(filesDir, "llama-server.log"), 20));
+            final String text = out.toString();
+            runOnUiThread(() -> appendLog(text));
+        }, "aion-diagnostics").start();
+    }
+
+    private static String tailLines(java.io.File file, int maxLines) {
+        if (file == null || !file.isFile()) {
+            return "(no file)\n";
+        }
+        java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.io.FileInputStream(file), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (lines.size() >= maxLines) {
+                    lines.removeFirst();
+                }
+                lines.addLast(line);
+            }
+        } catch (Exception e) {
+            return "(could not read: " + e + ")\n";
+        }
+        StringBuilder out = new StringBuilder();
+        for (String line : lines) {
+            out.append(line).append('\n');
+        }
+        return out.toString();
     }
 
     private void updateEarthquakeButton() {

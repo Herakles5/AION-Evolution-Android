@@ -29,7 +29,7 @@ public class LlamaClient implements AionEngine.InferenceProvider {
 
         JSONObject request = new JSONObject();
         request.put("messages", messages);
-        request.put("max_tokens", 64);
+        request.put("max_tokens", 48);
         request.put("temperature", 0.7);
         JSONObject templateOptions = new JSONObject();
         templateOptions.put("enable_thinking", false);
@@ -39,7 +39,7 @@ public class LlamaClient implements AionEngine.InferenceProvider {
         connection.setRequestMethod("POST");
         connection.setRequestProperty("Content-Type", "application/json");
         connection.setConnectTimeout(5000);
-        connection.setReadTimeout(300000);
+        connection.setReadTimeout(150000);
         connection.setDoOutput(true);
 
         try {
