@@ -49,8 +49,14 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Rule hygiene (`RuleHygiene`): near-duplicates (numbers normalized) are collapsed to
   the newest wording and rules are capped at 12 per domain (Axiom/mentor rules are
   always kept) so the growing rule list stays compact.
-- Knowledge exchange (`KnowledgeExchange`): desktop-compatible packets
-  (`aion.knowledge.packet.v1`) for verified rules.
+- Knowledge exchange (`KnowledgeExchange`, Way 3 GitHub sync): after every cycle the
+  app exports verified rules as JSON packets (`aion.knowledge.packet.v1`,
+  `source_type: android`, `source_node: aion-android-phone`) into
+  `knowledge_hub/android_outbox/` (app external files dir, internal fallback) and
+  tracks already exported rules in `knowledge_exported.json`. `sync_knowledge_hub.sh`
+  copies the packets into the shared desktop repo (`AI-Desktop-evolution-engine`,
+  branch `aion-live-2026-12-25`, `knowledge_hub/android_outbox/`) and pushes them;
+  the desktop monitor then reports Android packets > 0 and imports them.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -74,8 +80,9 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.11.apk Prebuilt, signed APK (versionCode 22, versionName 2.11)
+dist/AION-Evolution-2.12.apk Prebuilt, signed APK (versionCode 23, versionName 2.12)
 build-with-engine.sh         Builds base APK and bundles the native engine
+sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
 
 ## Model
@@ -102,7 +109,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.11.apk
+adb install -r dist/AION-Evolution-2.12.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

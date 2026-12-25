@@ -302,6 +302,15 @@ public class EvolutionService extends Service {
         boolean modelBacked = cycleLog != null && cycleLog.contains("Insight [model]");
 
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        try {
+            int exported = KnowledgeExchange.exportNewRules(this, generationAfter, rulesAfter);
+            if (exported > 0) {
+                appendEventLog(stamp + " | Knowledge export: " + exported
+                        + " packet(s) -> " + KnowledgeExchange.HUB_SUBDIR);
+            }
+        } catch (Throwable t) {
+            appendEventLog(stamp + " | Knowledge export error: " + t);
+        }
         StringBuilder event = new StringBuilder();
         event.append(stamp).append(" | Gen ").append(generationBefore).append(" -> ").append(generationAfter)
                 .append(" | ").append(cycleSeconds).append("s");

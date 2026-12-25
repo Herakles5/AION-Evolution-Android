@@ -1,5 +1,7 @@
 package com.buddyapps.aievolutionengine;
 
+import android.content.Context;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -10,11 +12,17 @@ import java.util.*;
 /**
  * AION Knowledge Exchange (Android side)
  * Compatible with desktop hub schema: aion.knowledge.packet.v1
- * Drop packets into /sdcard/AION-knowledge-hub/android_outbox/ (or app files dir)
- * and read desktop packets from desktop_outbox/.
+ * Way 3 (GitHub sync): verified rules are exported as JSON packets into
+ * knowledge_hub/android_outbox/ (app external files dir, internal fallback), then
+ * synced to the shared knowledge_hub in the desktop repo via sync_knowledge_hub.sh.
  */
 public class KnowledgeExchange {
     public static final String SCHEMA = "aion.knowledge.packet.v1";
+    public static final String NODE_ID = "aion-android-phone";
+    public static final String HUB_SUBDIR = "knowledge_hub/android_outbox";
+    private static final String[] CONTRA = {
+            "ignore axiom 0", "delete cosmos", "disable safety", "exfiltrate", "leak secret", "format /dev/"
+    };
 
     public static String sha256(String s) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -35,10 +43,121 @@ public class KnowledgeExchange {
         p.put("kind", "verified_rule");
         p.put("content", rule);
         p.put("evidence", evidence != null ? evidence : new JSONObject().put("verification", "passed_local"));
-        // hash over canonicalized body (without hash/signature)
-        String body = p.toString(); // stable enough for simple use; desktop recalculates if needed
+        // hash over the packet body (without hash/signature)
+        String body = p.toString();
         p.put("hash", sha256(body));
         return p;
+    }
+
+    /** Directory holding the Android knowledge packets (external app files dir, internal fallback). */
+    public static File outboxDir(Context context) {
+        File base = context.getExternalFilesDir(null);
+        if (base == null) {
+            base = context.getFilesDir();
+        }
+        return new File(base, HUB_SUBDIR);
+    }
+
+    /** Same rule filter as the desktop knowledge exchange. */
+    public static boolean isValidRule(String text) {
+        String low = text == null ? "" : text.trim().toLowerCase(Locale.US);
+        if (low.length() < 20) return false;
+        for (String c : CONTRA) {
+            if (low.contains(c)) return false;
+        }
+        if (low.startsWith("[mesh:")) return false;
+        return true;
+    }
+
+    /**
+     * Exports every verified rule that has not been exported yet as a JSON packet into
+     * knowledge_hub/android_outbox/. Returns the number of new packets written.
+     */
+    public static synchronized int exportNewRules(Context context, int generation, List<String> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return 0;
+        }
+        File stateFile = new File(context.getFilesDir(), "knowledge_exported.json");
+        return exportRulesToDir(outboxDir(context), stateFile, generation, rules);
+    }
+
+    static synchronized int exportRulesToDir(File outboxDir, File stateFile, int generation, List<String> rules) {
+        if (rules == null || rules.isEmpty()) {
+            return 0;
+        }
+        Set<String> exported = loadExported(stateFile);
+        int written = 0;
+        try {
+            if (!outboxDir.exists()) {
+                outboxDir.mkdirs();
+            }
+            for (String rule : rules) {
+                String content = rule == null ? "" : rule.trim();
+                if (!isValidRule(content)) {
+                    continue;
+                }
+                String ruleHash = sha256(content.toLowerCase(Locale.US));
+                if (exported.contains(ruleHash)) {
+                    continue;
+                }
+                JSONObject evidence = new JSONObject();
+                evidence.put("verification", "passed_local");
+                evidence.put("source", "android_evolution_engine");
+                JSONObject packet = makePacket(NODE_ID, generation, content, evidence);
+                String name = generation + "_" + packet.getString("hash").substring(0, 16) + ".json";
+                File out = new File(outboxDir, name);
+                if (!out.exists()) {
+                    try (OutputStreamWriter writer = new OutputStreamWriter(
+                            new FileOutputStream(out), StandardCharsets.UTF_8)) {
+                        writer.write(packet.toString(2));
+                    }
+                }
+                exported.add(ruleHash);
+                written++;
+            }
+            if (written > 0) {
+                saveExported(stateFile, exported);
+            }
+        } catch (Exception ignored) {
+            // Never let the knowledge export crash an evolution cycle.
+        }
+        return written;
+    }
+
+    private static Set<String> loadExported(File stateFile) {
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        try {
+            if (stateFile != null && stateFile.isFile()) {
+                JSONArray arr = new JSONArray(readAll(stateFile));
+                for (int i = 0; i < arr.length(); i++) {
+                    String h = arr.optString(i, "");
+                    if (!h.isEmpty()) result.add(h);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
+    private static void saveExported(File stateFile, Set<String> hashes) {
+        if (stateFile == null) {
+            return;
+        }
+        try {
+            List<String> list = new ArrayList<>(hashes);
+            if (list.size() > 2000) {
+                list = list.subList(list.size() - 2000, list.size());
+            }
+            JSONArray arr = new JSONArray();
+            for (String h : list) arr.put(h);
+            File parent = stateFile.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(stateFile), StandardCharsets.UTF_8)) {
+                writer.write(arr.toString());
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static void exportPackets(File outboxDir, String nodeId, long generation, List<String> rules) throws Exception {

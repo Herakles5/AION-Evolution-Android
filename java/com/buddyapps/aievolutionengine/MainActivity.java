@@ -318,6 +318,11 @@ public class MainActivity extends Activity {
                     ranCycle = true;
                     result.append(cycleResult);
                     EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
+                    try {
+                        KnowledgeExchange.exportNewRules(MainActivity.this,
+                                currentEngine.getGeneration(), currentEngine.getLearnedRules());
+                    } catch (Throwable ignored) {
+                    }
                 }
                 if (serverError != null) {
                     result.insert(0, serverError + "\n");
