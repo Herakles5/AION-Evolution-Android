@@ -12,6 +12,9 @@
 set -euo pipefail
 PACKETS_DIR=${1:?usage: sync_knowledge_hub.sh <packets_dir> [--push]}
 PUSH=${2:-}
+if [ -d "$PACKETS_DIR" ]; then
+  PACKETS_DIR=$(cd "$PACKETS_DIR" && pwd)
+fi
 HUB_REPO_URL=${KNOWLEDGE_HUB_REPO:-https://github.com/Herakles5/AI-Desktop-evolution-engine.git}
 HUB_BRANCH=${KNOWLEDGE_HUB_BRANCH:-aion-live-2026-12-25}
 WORK=${KNOWLEDGE_HUB_WORKDIR:-/tmp/aion-knowledge-hub}
