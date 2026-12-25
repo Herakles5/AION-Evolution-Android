@@ -1,0 +1,396 @@
+package com.buddyapps.aievolutionengine;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+
+public class MainActivity extends Activity {
+    private static final int REQUEST_NOTIFICATIONS = 41;
+
+    private AionEngine engine;
+    private EditText taskInput;
+    private EditText serverInput;
+    private EditText intervalInput;
+    private TextView statusView;
+    private TextView autonomousView;
+    private TextView logView;
+    private int cycleCounter = 0;
+    private final List<Button> actionButtons = new ArrayList<>();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable refreshTask = new Runnable() {
+        @Override
+        public void run() {
+            refreshAutonomousStatus();
+            statusView.setText(EngineStore.cachedStatus());
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getExternalFilesDir(null);
+        engine = EngineStore.get(this);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(32, 32, 32, 32);
+        scroll.addView(content);
+
+        TextView title = new TextView(this);
+        title.setText("AION Nexus Evolution Engine");
+        title.setTextSize(26);
+        content.addView(title);
+
+        TextView note = new TextView(this);
+        note.setText("Java port of the core modules plus the bundled local Qwen engine. The app starts the engine itself and it only listens on 127.0.0.1, completely without Wi-Fi or internet. In autonomous mode the evolution cycle keeps running as a background service and reports new insights as notifications.");
+        note.setTextSize(16);
+        content.addView(note);
+
+        serverInput = new EditText(this);
+        serverInput.setHint("Local engine server");
+        serverInput.setText("http://127.0.0.1:8080");
+        serverInput.setSingleLine(true);
+        content.addView(serverInput);
+
+        taskInput = new EditText(this);
+        taskInput.setHint("Enter task or feedback");
+        taskInput.setMinLines(2);
+        content.addView(taskInput);
+
+        Button addButton = new Button(this);
+        addButton.setText("Add task");
+        addButton.setOnClickListener(v -> {
+            final String task = taskInput.getText().toString().trim();
+            if (!task.isEmpty()) {
+                taskInput.setText("");
+                final AionEngine currentEngine = EngineStore.get(MainActivity.this);
+                // Run off the UI thread: while an autonomous cycle is active the engine
+                // lock may be held for several minutes.
+                new Thread(() -> {
+                    currentEngine.addTask(task);
+                    EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
+                    runOnUiThread(() -> {
+                        appendLog("Task added: " + task);
+                        updateStatus();
+                    });
+                }).start();
+            }
+        });
+        actionButtons.add(addButton);
+        content.addView(addButton);
+
+        autonomousView = new TextView(this);
+        autonomousView.setTextSize(16);
+        autonomousView.setPadding(0, 16, 0, 16);
+        content.addView(autonomousView);
+
+        TextView intervalLabel = new TextView(this);
+        intervalLabel.setText("Interval between cycles (minutes):");
+        intervalLabel.setTextSize(14);
+        content.addView(intervalLabel);
+
+        intervalInput = new EditText(this);
+        intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        intervalInput.setSingleLine(true);
+        intervalInput.setText(String.valueOf(EvolutionService.getIntervalMinutes(this)));
+        content.addView(intervalInput);
+
+        Button startAutonomousButton = new Button(this);
+        startAutonomousButton.setText("Start autonomous mode (background)");
+        startAutonomousButton.setOnClickListener(v -> startAutonomous());
+        actionButtons.add(startAutonomousButton);
+        content.addView(startAutonomousButton);
+
+        Button stopAutonomousButton = new Button(this);
+        stopAutonomousButton.setText("Stop autonomous mode");
+        stopAutonomousButton.setOnClickListener(v -> stopAutonomous());
+        actionButtons.add(stopAutonomousButton);
+        content.addView(stopAutonomousButton);
+
+        Button batteryButton = new Button(this);
+        batteryButton.setText("Disable battery optimization");
+        batteryButton.setOnClickListener(v -> requestIgnoreBatteryOptimization());
+        content.addView(batteryButton);
+
+        Button runButton = new Button(this);
+        runButton.setText("Run evolution cycle now");
+        runButton.setOnClickListener(v -> startCycle());
+        actionButtons.add(runButton);
+        content.addView(runButton);
+
+        Button testButton = new Button(this);
+        testButton.setText("Test local model");
+        testButton.setOnClickListener(v -> testLocalModel());
+        actionButtons.add(testButton);
+        content.addView(testButton);
+
+        Button rulesButton = new Button(this);
+        rulesButton.setText("Show learned rules");
+        rulesButton.setOnClickListener(v -> showRules());
+        actionButtons.add(rulesButton);
+        content.addView(rulesButton);
+
+        Button resetButton = new Button(this);
+        resetButton.setText("Reset");
+        resetButton.setOnClickListener(v -> {
+            cycleCounter++;
+            setActionsEnabled(true);
+            EngineStore.reset(MainActivity.this);
+            engine = EngineStore.get(MainActivity.this);
+            updateStatus();
+            refreshAutonomousStatus();
+            logView.setText("Engine reset.");
+        });
+        actionButtons.add(resetButton);
+        content.addView(resetButton);
+
+        statusView = new TextView(this);
+        statusView.setTextSize(18);
+        statusView.setPadding(0, 16, 0, 0);
+        content.addView(statusView);
+
+        logView = new TextView(this);
+        logView.setTextSize(16);
+        content.addView(logView);
+
+        setContentView(scroll);
+        updateStatus();
+        refreshAutonomousStatus();
+        logView.setText("Java port with built-in local engine started.");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        engine = EngineStore.get(this);
+        if (EvolutionService.isAutonomousEnabled(this) && !EvolutionService.isRunning()) {
+            startEvolutionService();
+        }
+        handler.removeCallbacks(refreshTask);
+        handler.post(refreshTask);
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(refreshTask);
+        super.onPause();
+    }
+
+    private void startAutonomous() {
+        int minutes = parseIntervalInput();
+        intervalInput.setText(String.valueOf(minutes));
+        SharedPreferences prefs = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+        prefs.edit()
+                .putInt(EvolutionService.KEY_INTERVAL, minutes)
+                .putBoolean(EvolutionService.KEY_ENABLED, true)
+                .apply();
+
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+
+        startEvolutionService();
+        appendLog("Autonomous mode started (interval " + minutes + " min). The evolution cycle now keeps running in the background; new insights appear as notifications.");
+        refreshAutonomousStatus();
+    }
+
+    private void stopAutonomous() {
+        SharedPreferences prefs = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+        prefs.edit()
+                .putBoolean(EvolutionService.KEY_ENABLED, false)
+                .putLong(EvolutionService.KEY_NEXT_RUN, 0L)
+                .putString(EvolutionService.KEY_LAST_EVENT, "Autonomous mode stopped")
+                .apply();
+        try {
+            startService(new Intent(this, EvolutionService.class)
+                    .setAction(EvolutionService.ACTION_STOP));
+        } catch (Exception e) {
+            appendLog("Could not stop background service: " + e);
+        }
+        appendLog("Autonomous mode stopped. The local engine is shut down to free memory.");
+        refreshAutonomousStatus();
+    }
+
+    private void startEvolutionService() {
+        try {
+            startForegroundService(new Intent(this, EvolutionService.class)
+                    .setAction(EvolutionService.ACTION_START));
+        } catch (Exception e) {
+            appendLog("Background service could not start: " + e);
+        }
+    }
+
+    private int parseIntervalInput() {
+        try {
+            int value = Integer.parseInt(intervalInput.getText().toString().trim());
+            return Math.max(1, Math.min(720, value));
+        } catch (Exception e) {
+            return EvolutionService.DEFAULT_INTERVAL_MINUTES;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_NOTIFICATIONS && grantResults.length > 0
+                && grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+            appendLog("Note: notifications are not allowed. Without them Buddy cannot receive new insights until you allow notifications for AION Evolution in Android settings.");
+        }
+    }
+
+    private void requestIgnoreBatteryOptimization() {
+        PowerManager powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (powerManager != null && powerManager.isIgnoringBatteryOptimizations(getPackageName())) {
+            appendLog("Battery optimization is already disabled for AION Evolution.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception e2) {
+                appendLog("Could not open battery settings: " + e2);
+            }
+        }
+    }
+
+    private void startCycle() {
+        final AionEngine currentEngine = EngineStore.get(this);
+        final int myCycle = ++cycleCounter;
+        currentEngine.setInferenceProvider(new LlamaClient(serverUrl()));
+        setActionsEnabled(false);
+        new Thread(() -> {
+            String result;
+            String serverError = LocalServer.ensureRunning(MainActivity.this);
+            try {
+                result = currentEngine.runCycle();
+                EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
+            } catch (Throwable t) {
+                result = "Error in evolution cycle: " + t;
+            }
+            if (serverError != null) {
+                result = serverError + "\n" + result;
+            }
+            final String finalResult = result;
+            runOnUiThread(() -> {
+                if (myCycle != cycleCounter || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                appendLog(finalResult);
+                updateStatus();
+                setActionsEnabled(true);
+            });
+        }).start();
+    }
+
+    private void testLocalModel() {
+        final String url = serverUrl();
+        new Thread(() -> {
+            String result;
+            String serverError = LocalServer.ensureRunning(MainActivity.this);
+            if (serverError != null && url.startsWith(LocalServer.BASE_URL)) {
+                result = serverError;
+            } else {
+                try {
+                    result = new LlamaClient(url).complete("Hello. Answer briefly.");
+                } catch (Exception e) {
+                    result = "Local model not reachable: " + e.getMessage();
+                }
+            }
+            final String finalResult = result;
+            runOnUiThread(() -> appendLog(finalResult));
+        }).start();
+    }
+
+    private String serverUrl() {
+        String url = serverInput.getText().toString().trim();
+        return url.isEmpty() ? "http://127.0.0.1:8080" : url;
+    }
+
+    private void setActionsEnabled(boolean enabled) {
+        for (Button button : actionButtons) {
+            button.setEnabled(enabled);
+        }
+    }
+
+    private void showRules() {
+        final AionEngine currentEngine = EngineStore.get(this);
+        new Thread(() -> {
+            List<String> rules = currentEngine.getLearnedRules();
+            final StringBuilder text = new StringBuilder("Learned rules (").append(rules.size()).append("):\n");
+            for (int i = 0; i < rules.size(); i++) {
+                text.append(i + 1).append(". ").append(rules.get(i)).append('\n');
+            }
+            runOnUiThread(() -> appendLog(text.toString()));
+        }).start();
+    }
+
+    private void updateStatus() {
+        statusView.setText(EngineStore.cachedStatus());
+    }
+
+    private void refreshAutonomousStatus() {
+        SharedPreferences prefs = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+        boolean enabled = prefs.getBoolean(EvolutionService.KEY_ENABLED, false);
+        boolean running = EvolutionService.isRunning();
+        int interval = EvolutionService.getIntervalMinutes(this);
+
+        StringBuilder text = new StringBuilder();
+        if (!enabled) {
+            text.append("Autonomous mode: OFF");
+        } else {
+            text.append("Autonomous mode: ON – ").append(running ? "running in background" : "service starting…");
+            text.append(" (interval ").append(interval).append(" min)");
+            long next = prefs.getLong(EvolutionService.KEY_NEXT_RUN, 0L);
+            if (running && next > System.currentTimeMillis()) {
+                long minutesLeft = (next - System.currentTimeMillis() + 59999L) / 60000L;
+                text.append("\nNext cycle in ~").append(minutesLeft).append(" min");
+            } else if (running) {
+                text.append("\nCycle in progress…");
+            }
+            long last = prefs.getLong(EvolutionService.KEY_LAST_RUN, 0L);
+            if (last > 0) {
+                text.append("\nLast cycle: ")
+                        .append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(last)));
+            }
+            String event = prefs.getString(EvolutionService.KEY_LAST_EVENT, "");
+            if (!event.isEmpty()) {
+                text.append("\nLast event: ").append(event);
+            }
+            text.append("\nAutonomous cycles: ").append(prefs.getInt(EvolutionService.KEY_CYCLES_DONE, 0));
+        }
+        autonomousView.setText(text.toString());
+    }
+
+    private void appendLog(String entry) {
+        logView.setText(entry + "\n\n" + logView.getText());
+    }
+}

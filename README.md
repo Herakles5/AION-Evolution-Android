@@ -1,0 +1,63 @@
+# AION Evolution — Android
+
+Native Android port (Java) of the core modules of the AI Desktop evolution engine.
+Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
+
+## Features
+
+- Evolution engine ported to plain Java: ground-truth anchor, topological gradient,
+  adaptive hypothesis engine, semantic drift monitor, resonant entropy governor,
+  continuous meta-learner, empirical falsifiability validator.
+- Fully offline: an embedded llama.cpp server (arm64) runs a local GGUF model on
+  `127.0.0.1:8080`; no network or cloud needed for inference.
+- Autonomous background evolution cycles via a foreground service (`EvolutionService`),
+  restart after reboot (`BootReceiver`), persistent state (`EngineStore`).
+- All UI text, logs and notifications in English.
+
+## Layout
+
+```
+AndroidManifest.xml          Manifest (service, boot receiver, permissions)
+app.properties               versionCode / versionName / minSdk
+java/com/buddyapps/aievolutionengine/
+  AionEngine.java            Evolution engine (ported core modules)
+  MainActivity.java          UI
+  LocalServer.java           Starts the embedded llama.cpp server
+  LlamaClient.java           HTTP client for /v1/chat/completions
+  EvolutionService.java      Foreground service for autonomous cycles
+  BootReceiver.java          Restarts the service after boot/update
+  EngineStore.java           Persistent state storage
+engine/                      Embedded llama.cpp server + libs (arm64-v8a)
+dist/AION-Evolution-2.3.apk  Prebuilt, signed APK (versionCode 14, versionName 2.3)
+build-with-engine.sh         Builds base APK and bundles the native engine
+```
+
+## Model
+
+The GGUF model is **not** included. Place it at:
+
+```
+Android/data/com.buddyapps/aievolutionengine/files/Qwen3.5-2B-Q4_0.gguf
+```
+
+## Building
+
+The build uses the on-phone Android toolchain provided by the Buddy
+`android-app` skill (`build-apk.sh`, `apksigner`, `aapt`, `d8`):
+
+```bash
+./build-with-engine.sh
+```
+
+This produces `build/app.apk` with the native engine bundled under
+`lib/arm64-v8a/`. Set `ENGINE_DIR` to use engine binaries from another location,
+`SKILL`/`KEYDIR` if your toolchain lives elsewhere.
+
+## Install
+
+```bash
+adb install -r dist/AION-Evolution-2.3.apk
+```
+
+Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
+The first response takes ~30–60 s while the model loads.
