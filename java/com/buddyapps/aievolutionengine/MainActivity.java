@@ -36,6 +36,10 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private TextView autonomousView;
     private TextView aiBackendView;
+    private TextView githubStatusView;
+    private EditText githubTokenInput;
+    private EditText githubRepoInput;
+    private EditText githubBranchInput;
     private TextView logView;
     private LiveMonitorView liveMonitorView;
     private Button earthquakeButton;
@@ -48,6 +52,9 @@ public class MainActivity extends Activity {
             refreshAutonomousStatus();
             if (aiBackendView != null) {
                 aiBackendView.setText(DualBoxProvider.describeCurrent(MainActivity.this));
+            }
+            if (githubStatusView != null) {
+                githubStatusView.setText(KnowledgeHubPusher.describeStatus(MainActivity.this));
             }
             statusView.setText(EngineStore.cachedStatus());
             if (liveMonitorView != null) {
@@ -186,6 +193,48 @@ public class MainActivity extends Activity {
         earthquakeButton.setOnClickListener(v -> toggleEarthquake());
         content.addView(earthquakeButton);
 
+        TextView githubLabel = new TextView(this);
+        githubLabel.setText("GitHub auto-push for desktop fusion (knowledge_hub/android_outbox)");
+        githubLabel.setTextSize(16);
+        githubLabel.setPadding(0, 24, 0, 4);
+        content.addView(githubLabel);
+
+        githubRepoInput = new EditText(this);
+        githubRepoInput.setHint("GitHub repo (owner/name)");
+        githubRepoInput.setSingleLine(true);
+        githubRepoInput.setText(getSharedPreferences(KnowledgeHubPusher.PREFS, MODE_PRIVATE)
+                .getString(KnowledgeHubPusher.KEY_REPO, KnowledgeHubPusher.DEFAULT_REPO));
+        content.addView(githubRepoInput);
+
+        githubBranchInput = new EditText(this);
+        githubBranchInput.setHint("Branch");
+        githubBranchInput.setSingleLine(true);
+        githubBranchInput.setText(getSharedPreferences(KnowledgeHubPusher.PREFS, MODE_PRIVATE)
+                .getString(KnowledgeHubPusher.KEY_BRANCH, KnowledgeHubPusher.DEFAULT_BRANCH));
+        content.addView(githubBranchInput);
+
+        githubTokenInput = new EditText(this);
+        githubTokenInput.setHint("GitHub token (fine-grained PAT, Contents: read & write)");
+        githubTokenInput.setSingleLine(true);
+        githubTokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        content.addView(githubTokenInput);
+
+        Button githubSaveButton = new Button(this);
+        githubSaveButton.setText("Save GitHub auto-push settings");
+        githubSaveButton.setOnClickListener(v -> saveGithubSettings());
+        content.addView(githubSaveButton);
+
+        Button githubPushButton = new Button(this);
+        githubPushButton.setText("Push new knowledge packets to GitHub now");
+        githubPushButton.setOnClickListener(v -> pushKnowledgeNow());
+        content.addView(githubPushButton);
+
+        githubStatusView = new TextView(this);
+        githubStatusView.setTextSize(14);
+        githubStatusView.setPadding(0, 8, 0, 16);
+        githubStatusView.setText(KnowledgeHubPusher.describeStatus(this));
+        content.addView(githubStatusView);
+
         Button resetButton = new Button(this);
         resetButton.setText("Reset");
         resetButton.setOnClickListener(v -> {
@@ -224,6 +273,14 @@ public class MainActivity extends Activity {
         }
         handler.removeCallbacks(refreshTask);
         handler.post(refreshTask);
+        if (KnowledgeHubPusher.isConfigured(this)) {
+            new Thread(() -> {
+                try {
+                    KnowledgeHubPusher.pushPending(MainActivity.this);
+                } catch (Throwable ignored) {
+                }
+            }, "aion-github-push-resume").start();
+        }
     }
 
     @Override
@@ -348,6 +405,14 @@ public class MainActivity extends Activity {
                     try {
                         KnowledgeExchange.exportNewRules(MainActivity.this,
                                 currentEngine.getGeneration(), currentEngine.getLearnedRules());
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        int pushed = KnowledgeHubPusher.pushPending(MainActivity.this);
+                        if (pushed > 0) {
+                            result.append('\n').append("GitHub auto-push: ").append(pushed)
+                                    .append(" new packet(s) uploaded");
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
@@ -518,6 +583,41 @@ public class MainActivity extends Activity {
             text.append("\nAutonomous cycles: ").append(prefs.getInt(EvolutionService.KEY_CYCLES_DONE, 0));
         }
         autonomousView.setText(text.toString());
+    }
+
+    private void saveGithubSettings() {
+        String repo = githubRepoInput.getText().toString().trim();
+        if (repo.isEmpty()) repo = KnowledgeHubPusher.DEFAULT_REPO;
+        String branch = githubBranchInput.getText().toString().trim();
+        if (branch.isEmpty()) branch = KnowledgeHubPusher.DEFAULT_BRANCH;
+        String newToken = githubTokenInput.getText().toString().trim();
+        SharedPreferences prefs = getSharedPreferences(KnowledgeHubPusher.PREFS, MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit()
+                .putString(KnowledgeHubPusher.KEY_REPO, repo)
+                .putString(KnowledgeHubPusher.KEY_BRANCH, branch)
+                .putBoolean(KnowledgeHubPusher.KEY_ENABLED, true);
+        if (!newToken.isEmpty()) {
+            editor.putString(KnowledgeHubPusher.KEY_TOKEN, newToken);
+        }
+        editor.apply();
+        githubTokenInput.setText("");
+        githubStatusView.setText(KnowledgeHubPusher.describeStatus(this));
+        appendLog("GitHub auto-push settings saved for " + repo + " @ " + branch
+                + ". New knowledge packets are now uploaded automatically after each cycle.");
+    }
+
+    private void pushKnowledgeNow() {
+        appendLog("Pushing new knowledge packets to GitHub…");
+        new Thread(() -> {
+            int pushed = KnowledgeHubPusher.pushPending(MainActivity.this);
+            final String status = KnowledgeHubPusher.describeStatus(MainActivity.this);
+            runOnUiThread(() -> {
+                githubStatusView.setText(status);
+                appendLog(pushed > 0
+                        ? "GitHub auto-push: " + pushed + " new packet(s) uploaded."
+                        : status);
+            });
+        }, "aion-github-push-manual").start();
     }
 
     private void appendLog(String entry) {

@@ -72,6 +72,16 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Live evolution monitor (v2.15): `MainActivity` shows a graphical in-app monitor
   (`LiveMonitorView`, Canvas, no external libs) with generation/rules/crystals/history/
   avg confidence and a rules-per-generation chart refreshed live.
+- Automatic GitHub knowledge sync (v2.19): `KnowledgeHubPusher` uploads every
+  new packet in `knowledge_hub/android_outbox/` directly to the desktop hub repo
+  (`Herakles5/AI-Desktop-evolution-engine`, branch `aion-live-2026-12-25`) via the
+  GitHub Contents API right after each cycle and on app resume. The token is stored
+  only in the app's private SharedPreferences (`aion_github`: `token`, `repo`,
+  `branch`, `enabled`) and never logged; existing remote files are skipped, so the
+  upload is idempotent and needs no rebase. A local loopback endpoint
+  (`POST http://127.0.0.1:8099/config/github`, `POST /push`, `GET /config/github`)
+  lets the companion Linux side configure it without the token appearing in logs.
+  The main screen shows the auto-push status and has settings + manual push buttons.
 - AI backend indicator (v2.18): the main screen shows a live panel with the
   backend/model that answered last — the resolved online AI model name and
   endpoint (parsed from the OpenAI-compatible response) or "Local Qwen model
@@ -110,7 +120,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.18.apk Prebuilt, signed APK (versionCode 29, versionName 2.18)
+dist/AION-Evolution-2.19.apk Prebuilt, signed APK (versionCode 30, versionName 2.19)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -139,7 +149,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.18.apk
+adb install -r dist/AION-Evolution-2.19.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

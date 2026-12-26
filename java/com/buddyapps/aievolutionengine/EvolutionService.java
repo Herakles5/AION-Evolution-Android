@@ -306,6 +306,17 @@ public class EvolutionService extends Service {
         } catch (Throwable t) {
             appendEventLog(stamp + " | Knowledge export error: " + t);
         }
+        try {
+            if (KnowledgeHubPusher.isConfigured(this)) {
+                int pushed = KnowledgeHubPusher.pushPending(this);
+                if (pushed > 0) {
+                    appendEventLog(stamp + " | GitHub auto-push: " + pushed
+                            + " new packet(s) uploaded for desktop fusion");
+                }
+            }
+        } catch (Throwable t) {
+            appendEventLog(stamp + " | GitHub auto-push error: " + t);
+        }
         StringBuilder event = new StringBuilder();
         event.append(stamp).append(" | Gen ").append(generationBefore).append(" -> ").append(generationAfter)
                 .append(" | ").append(cycleSeconds).append("s");
