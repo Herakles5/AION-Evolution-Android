@@ -195,23 +195,14 @@ public class EvolutionService extends Service {
                     appendEventLog(reason);
                     Log.i(TAG, reason);
                 } else {
-                    String serverError = LocalServer.ensureRunning(this);
-                    if (!running) {
-                        break;
-                    }
-                    if (serverError != null) {
-                        Log.e(TAG, "Engine error: " + serverError);
-                        prefs.edit().putString(KEY_LAST_EVENT, "Engine error: " + serverError).apply();
-                        updateStatusNotification("Engine error: " + serverError);
-                        appendEventLog("Engine error: " + serverError);
-                        LocalServer.stop();
-                    } else {
+                    // Dual-boxing: DualBoxProvider uses the free remote AI when online
+                    // and starts the local Qwen engine only as fallback.
+                    if (running) {
                         boolean ranCycle = runSingleCycle(prefs);
                         if (ranCycle) {
-                            // Free the model memory between cycles so Android does not kill
+                            // Free the local model memory between cycles so Android does not kill
                             // the app under memory pressure while idle.
                             LocalServer.stop();
-                            appendEventLog("Local engine stopped after cycle to free memory");
                         }
                     }
                 }
@@ -273,7 +264,8 @@ public class EvolutionService extends Service {
                     + " | Cycle skipped: another evolution cycle is already running");
             return false;
         }
-        engine.setInferenceProvider(new LlamaClient(LocalServer.BASE_URL));
+        DualBoxProvider provider = new DualBoxProvider(this);
+        engine.setInferenceProvider(provider);
         engine.setEpisodicMemory(new EpisodicMemory(new File(getFilesDir(), "aion-episodes.json")));
 
         List<String> rulesBefore = engine.getLearnedRules();
@@ -282,6 +274,8 @@ public class EvolutionService extends Service {
 
         long cycleStart = System.currentTimeMillis();
         String cycleLog = engine.runCycle();
+        appendEventLog("AI backend used: " + provider.getLastSource()
+                + (provider.getLastDetail().isEmpty() ? "" : " (" + provider.getLastDetail() + ")"));
         long cycleSeconds = (System.currentTimeMillis() - cycleStart) / 1000L;
         if (cycleLog != null && cycleLog.startsWith(AionEngine.CYCLE_SKIPPED_PREFIX)) {
             appendEventLog(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())

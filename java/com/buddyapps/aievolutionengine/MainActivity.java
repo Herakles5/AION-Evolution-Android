@@ -311,21 +311,26 @@ public class MainActivity extends Activity {
         final int myCycle = ++cycleCounter;
         final String url = serverUrl();
         setActionsEnabled(false);
-        appendLog("Evolution cycle started. The local model is planning and evaluating tasks; this can take a few minutes.");
+        appendLog("Evolution cycle started. Remote AI is tried first; the local model is the fallback, so this can take a few minutes.");
         new Thread(() -> {
             StringBuilder result = new StringBuilder();
             boolean ranCycle = false;
             try {
                 // Never call engine methods on the UI thread; the engine itself also
-                // keeps its lock free during model calls.
-                currentEngine.setInferenceProvider(new LlamaClient(url));
-                String serverError = LocalServer.ensureRunning(MainActivity.this);
+                // keeps its lock free during model calls. Dual-boxing: remote AI first,
+                // local Qwen only when the remote is unreachable or fails.
+                DualBoxProvider provider = new DualBoxProvider(MainActivity.this);
+                currentEngine.setInferenceProvider(provider);
                 String cycleResult = currentEngine.runCycle();
                 if (cycleResult != null && cycleResult.startsWith(AionEngine.CYCLE_SKIPPED_PREFIX)) {
                     result.append("Another evolution cycle was already running; nothing was changed.");
                 } else {
                     ranCycle = true;
-                    result.append(cycleResult);
+                    result.append("AI backend used: ").append(provider.getLastSource());
+                    if (!provider.getLastDetail().isEmpty()) {
+                        result.append(" (").append(provider.getLastDetail()).append(")");
+                    }
+                    result.append('\n').append(cycleResult);
                     EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
                     try {
                         KnowledgeExchange.exportNewRules(MainActivity.this,
@@ -333,16 +338,12 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) {
                     }
                 }
-                if (serverError != null) {
-                    result.insert(0, serverError + "\n");
-                }
             } catch (Throwable t) {
                 result.append("Error in evolution cycle: ").append(t);
             } finally {
                 if (ranCycle) {
-                    // Release the local model memory after the cycle.
+                    // Release any local model memory after the cycle.
                     LocalServer.stop();
-                    result.append("\nLocal engine stopped to free memory.");
                 }
             }
             final String finalResult = result.toString();
