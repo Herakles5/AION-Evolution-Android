@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private EditText intervalInput;
     private TextView statusView;
     private TextView autonomousView;
+    private TextView aiBackendView;
     private TextView logView;
     private LiveMonitorView liveMonitorView;
     private Button earthquakeButton;
@@ -45,6 +46,9 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             refreshAutonomousStatus();
+            if (aiBackendView != null) {
+                aiBackendView.setText(DualBoxProvider.describeCurrent(MainActivity.this));
+            }
             statusView.setText(EngineStore.cachedStatus());
             if (liveMonitorView != null) {
                 SharedPreferences p = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
@@ -73,7 +77,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Java port of the core modules plus the bundled local Qwen engine. The app starts the engine itself and it only listens on 127.0.0.1, completely without Wi-Fi or internet. In autonomous mode the local model plans the cycle tasks and builds on its stored rules and knowledge; only model-backed rules and crystallized insights are saved and reported as notifications.");
+        note.setText("Dual-boxing AI: while online, AION Evolution first uses a free remote AI agent model (OpenAI-compatible; default Pollinations, configurable via SharedPreferences aion_remote_ai) for planning, insights and evaluation. If the remote model is offline, slow or fails, it automatically falls back to the bundled local Qwen engine on 127.0.0.1. Only model-backed rules and crystallized insights are saved and reported as notifications.");
         note.setTextSize(16);
         content.addView(note);
 
@@ -114,6 +118,14 @@ public class MainActivity extends Activity {
         autonomousView.setTextSize(16);
         autonomousView.setPadding(0, 16, 0, 16);
         content.addView(autonomousView);
+
+        aiBackendView = new TextView(this);
+        aiBackendView.setTextSize(16);
+        aiBackendView.setPadding(24, 16, 24, 16);
+        aiBackendView.setBackgroundColor(0xFF101820);
+        aiBackendView.setTextColor(0xFFE6EDF3);
+        aiBackendView.setText(DualBoxProvider.describeCurrent(this));
+        content.addView(aiBackendView);
 
         liveMonitorView = new LiveMonitorView(this);
         content.addView(liveMonitorView);
@@ -330,6 +342,7 @@ public class MainActivity extends Activity {
                     if (!provider.getLastDetail().isEmpty()) {
                         result.append(" (").append(provider.getLastDetail()).append(")");
                     }
+                    result.append('\n').append(DualBoxProvider.describeCurrent(MainActivity.this));
                     result.append('\n').append(cycleResult);
                     EngineStore.saveIfCurrent(MainActivity.this, currentEngine);
                     try {

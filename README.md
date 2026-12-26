@@ -72,6 +72,11 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Live evolution monitor (v2.15): `MainActivity` shows a graphical in-app monitor
   (`LiveMonitorView`, Canvas, no external libs) with generation/rules/crystals/history/
   avg confidence and a rules-per-generation chart refreshed live.
+- AI backend indicator (v2.18): the main screen shows a live panel with the
+  backend/model that answered last — the resolved online AI model name and
+  endpoint (parsed from the OpenAI-compatible response) or "Local Qwen model
+  (fallback)" — plus the configured model while waiting for the first cycle,
+  the fallback reason if the remote failed, and the last-used timestamp.
 - Dual-boxing inference (v2.17): `DualBoxProvider` tries a free remote
   OpenAI-compatible AI first while online (default keyless Pollinations endpoint,
   overridable via SharedPreferences `aion_remote_ai`: `remote_url`, `remote_model`,
@@ -105,7 +110,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.17.apk Prebuilt, signed APK (versionCode 28, versionName 2.17)
+dist/AION-Evolution-2.18.apk Prebuilt, signed APK (versionCode 29, versionName 2.18)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -134,7 +139,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.17.apk
+adb install -r dist/AION-Evolution-2.18.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
