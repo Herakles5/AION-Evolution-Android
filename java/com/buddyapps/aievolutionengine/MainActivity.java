@@ -20,6 +20,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
@@ -214,9 +215,9 @@ public class MainActivity extends Activity {
         content.addView(githubBranchInput);
 
         githubTokenInput = new EditText(this);
-        githubTokenInput.setHint("GitHub token (fine-grained PAT, Contents: read & write)");
         githubTokenInput.setSingleLine(true);
         githubTokenInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        refreshGithubTokenHint();
         content.addView(githubTokenInput);
 
         Button githubSaveButton = new Button(this);
@@ -601,21 +602,43 @@ public class MainActivity extends Activity {
         }
         editor.apply();
         githubTokenInput.setText("");
+        refreshGithubTokenHint();
         githubStatusView.setText(KnowledgeHubPusher.describeStatus(this));
-        appendLog("GitHub auto-push settings saved for " + repo + " @ " + branch
-                + ". New knowledge packets are now uploaded automatically after each cycle.");
+        boolean hasToken = !prefs.getString(KnowledgeHubPusher.KEY_TOKEN, "").trim().isEmpty();
+        String message = hasToken
+                ? "GitHub auto-push settings saved for " + repo + " @ " + branch
+                        + ". Token saved; new packets are uploaded automatically after each cycle."
+                : "No GitHub token saved yet – paste a fine-grained PAT (Contents: read & write) and save again.";
+        appendLog(message);
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private void refreshGithubTokenHint() {
+        SharedPreferences prefs = getSharedPreferences(KnowledgeHubPusher.PREFS, MODE_PRIVATE);
+        boolean hasToken = !prefs.getString(KnowledgeHubPusher.KEY_TOKEN, "").trim().isEmpty();
+        githubTokenInput.setHint(hasToken
+                ? "GitHub token saved (hidden) – leave empty to keep it"
+                : "GitHub token required – fine-grained PAT with Contents: read & write");
     }
 
     private void pushKnowledgeNow() {
+        if (!KnowledgeHubPusher.isConfigured(this)) {
+            appendLog("GitHub auto-push is not configured yet: paste a GitHub token (fine-grained PAT with Contents: read & write) and tap Save first.");
+            Toast.makeText(this, "No GitHub token saved yet – paste your token and tap Save first.", Toast.LENGTH_LONG).show();
+            return;
+        }
         appendLog("Pushing new knowledge packets to GitHub…");
+        Toast.makeText(this, "Checking for new packets to push…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             int pushed = KnowledgeHubPusher.pushPending(MainActivity.this);
             final String status = KnowledgeHubPusher.describeStatus(MainActivity.this);
+            final String result = pushed > 0
+                    ? "GitHub auto-push: " + pushed + " new packet(s) uploaded."
+                    : "GitHub auto-push: " + KnowledgeHubPusher.lastStatus(MainActivity.this);
             runOnUiThread(() -> {
                 githubStatusView.setText(status);
-                appendLog(pushed > 0
-                        ? "GitHub auto-push: " + pushed + " new packet(s) uploaded."
-                        : status);
+                appendLog(result);
+                Toast.makeText(MainActivity.this, result, Toast.LENGTH_LONG).show();
             });
         }, "aion-github-push-manual").start();
     }

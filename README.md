@@ -72,6 +72,11 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Live evolution monitor (v2.15): `MainActivity` shows a graphical in-app monitor
   (`LiveMonitorView`, Canvas, no external libs) with generation/rules/crystals/history/
   avg confidence and a rules-per-generation chart refreshed live.
+- GitHub settings UX (v2.20): the token field now clearly shows "GitHub
+  token saved (hidden) – leave empty to keep it" once a token is stored, the
+  status shows "Token: saved & active (hidden for security)" plus exported vs
+  uploaded packet counts, and saving/pushing gives explicit log + Toast feedback
+  (including a clear warning when no token is saved yet).
 - Automatic GitHub knowledge sync (v2.19): `KnowledgeHubPusher` uploads every
   new packet in `knowledge_hub/android_outbox/` directly to the desktop hub repo
   (`Herakles5/AI-Desktop-evolution-engine`, branch `aion-live-2026-12-25`) via the
@@ -120,7 +125,7 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
-dist/AION-Evolution-2.19.apk Prebuilt, signed APK (versionCode 30, versionName 2.19)
+dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2.20)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -149,7 +154,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.19.apk
+adb install -r dist/AION-Evolution-2.20.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

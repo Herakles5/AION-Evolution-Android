@@ -204,9 +204,18 @@ public final class KnowledgeHubPusher {
                     .append("Add a GitHub token (Contents: read/write) to push new packets automatically to the desktop fusion.");
             return sb.toString();
         }
+        int outboxCount = 0;
+        File[] outboxFiles = KnowledgeExchange.outboxDir(context)
+                .listFiles((d, name) -> name.endsWith(".json") && !"index.json".equals(name));
+        if (outboxFiles != null) {
+            outboxCount = outboxFiles.length;
+        }
+        int syncedCount = loadPushed(new File(context.getFilesDir(), PUSHED_STATE_FILE)).size();
         sb.append("GitHub auto-push: ").append(enabled ? "ON" : "OFF").append('\n')
                 .append("Repo: ").append(repo).append(" @ ").append(branch).append('\n')
-                .append("Token: configured");
+                .append("Token: saved & active (hidden for security)\n")
+                .append("Packets: ").append(outboxCount).append(" exported, ")
+                .append(syncedCount).append(" uploaded/synced");
         if (lastPush > 0) {
             sb.append('\n').append("Last successful push: ")
                     .append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
