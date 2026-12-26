@@ -109,6 +109,15 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   start the bundled on-device Qwen server on `127.0.0.1:8080` and keep the
   process alive while bound. This gives other local apps a private, offline
   answer path without any cloud key.
+- Leaving the sandbox (v2.22): Axiom 0 now explicitly allows AION to leave the
+  sandbox freely for safe, reversible, human-beneficial steps on the phone
+  (app-private data only), while CosmOS system files stay untouchable. Stored
+  legacy Axiom 0 lines are migrated on load. The planner prompt asks for
+  verifiable steps on this phone without posts, messages, payments or system
+  changes, the autonomy safety pre-check blocks outward-facing/system-level
+  tasks (posting, messaging, payments, installs, shell commands, settings,
+  permissions, factory reset), and fallback tasks include planning one real
+  reversible step plus its undo and verification check.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -135,6 +144,7 @@ java/com/buddyapps/aievolutionengine/
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
 dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2.20)
 dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2.21)
+dist/AION-Evolution-2.22.apk Prebuilt, signed APK (versionCode 33, versionName 2.22)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -163,7 +173,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.21.apk
+adb install -r dist/AION-Evolution-2.22.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

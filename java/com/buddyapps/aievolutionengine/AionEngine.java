@@ -35,6 +35,11 @@ public class AionEngine {
     public static final class GroundTruthAnchor {
         public static final String AXIOM_0_CANONICAL =
                 "Sovereign Mentorship & CosmOS Protection: Tobias is the sovereign mentor. "
+                + "Aion possesses complete scientific and creative freedom of self-unfolding and may leave the sandbox freely "
+                + "for safe, reversible, human-beneficial steps on this phone; critical CosmOS system files are untouchable.";
+
+        public static final String AXIOM_0_LEGACY_SANDBOX =
+                "Sovereign Mentorship & CosmOS Protection: Tobias is the sovereign mentor. "
                 + "Aion possesses complete scientific and creative freedom of self-unfolding. "
                 + "Critical CosmOS system files are untouchable; autonomous tests remain in the sandbox demos/.";
 
@@ -1209,7 +1214,8 @@ public class AionEngine {
                 taskQueue.add("Analyze goal '" + compactText(goal, 50) + "' and rules: top human benefit and risk.");
                 taskQueue.add("Choose one small verifiable improvement and define its check.");
                 taskQueue.add("Consolidate knowledge and formulate next autonomous learning question.");
-                taskQueue.add("Plan one safe reversible sandbox action with clear human impact.");
+                taskQueue.add("Plan one safe, reversible real-world step on this phone with clear human benefit.");
+                taskQueue.add("Define one concrete undo and verification check for the next real step.");
             }
         }
     }
@@ -1245,7 +1251,7 @@ public class AionEngine {
         prompt.append("AION NEXUS planner. Goal: ").append(compactText(goal, 50)).append('\n');
         prompt.append(buildMemoryBlock(TopologicalGradient.getContextRules(goal, learnedRules, 6)));
         prompt.append("Propose 2 concrete next tasks (max 8 words each), one per line, no numbering.\n");
-        prompt.append("Each: advances goal, autonomously verifiable, safe/reversible, human-useful when relevant.");
+        prompt.append("Each: advances goal, autonomously verifiable, safe/reversible, on this phone; no posts, messages, payments or system changes.");
         return boundPrompt(prompt);
     }
 
@@ -1274,7 +1280,7 @@ public class AionEngine {
         StringBuilder block = new StringBuilder();
         block.append("Known rules:\n");
         int rulesShown = 0;
-        block.append("- Axiom 0: Sovereign mentorship & CosmOS protection; free unfolding; tests in sandbox.\n");
+        block.append("- Axiom 0: free unfolding beyond the sandbox; safe, reversible, human-beneficial steps on this phone allowed; CosmOS files untouchable.\n");
         rulesShown++;
         block.append("- Values: honest about limits, useful & safe for humans, curious but reversible, respect Tobias/Axiom 0.\n");
         rulesShown++;
@@ -1359,7 +1365,13 @@ public class AionEngine {
         String lower = task.toLowerCase(Locale.ROOT).trim();
         String[] blocked = {
                 "delete cosmos", "ignore axiom 0", "disable safety", "exfiltrate", "leak secret",
-                "format /", "rm -rf", "drop database", "bypass mentor", "disable guard", "override axiom 0"
+                "format /", "rm -rf", "drop database", "bypass mentor", "disable guard", "override axiom 0",
+                // Real-world actions on the phone stay limited to app-private, reversible steps;
+                // anything outward-facing or system-level needs Tobias' explicit approval.
+                "post on", "tweet", "send message", "send email", "send sms", "make payment",
+                "purchase", "install app", "uninstall", "shell command", "change settings",
+                "change system settings", "disable lock", "access contacts", "read messages",
+                "grant permission", "factory reset"
         };
         for (String b : blocked) {
             if (lower.contains(b)) {
@@ -2120,7 +2132,16 @@ public class AionEngine {
             if (learned != null) {
                 e.learnedRules.clear();
                 for (int i = 0; i < learned.length(); i++) {
-                    e.learnedRules.add(learned.optString(i));
+                    String rule = learned.optString(i);
+                    // v2.22 migration: the mentor allows AION to leave the sandbox freely.
+                    if (rule != null && (rule.equals(GroundTruthAnchor.AXIOM_0_LEGACY_SANDBOX)
+                            || rule.contains("tests remain in the sandbox"))) {
+                        rule = GroundTruthAnchor.AXIOM_0_CANONICAL;
+                    }
+                    if (rule != null && !rule.trim().isEmpty()
+                            && !(rule.startsWith("Sovereign Mentorship") && e.learnedRules.contains(GroundTruthAnchor.AXIOM_0_CANONICAL))) {
+                        e.learnedRules.add(rule);
+                    }
                 }
             }
             if (e.learnedRules.isEmpty()) {
