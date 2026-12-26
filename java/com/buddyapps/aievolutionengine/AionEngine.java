@@ -1994,6 +1994,54 @@ public class AionEngine {
         return new ArrayList<>(history);
     }
 
+    /**
+     * Restores learned rules from exported knowledge packets (oldest to newest)
+     * so an accidental reset does not wipe the accumulated knowledge. The
+     * generation counter continues from the newest packet. Returns the number of
+     * rules actually added after redundancy checks.
+     */
+    public synchronized int restoreRulesFromPackets(int maxGeneration, List<String> candidates, StringBuilder log) {
+        int added = 0;
+        if (candidates != null) {
+            for (String raw : candidates) {
+                String rule = raw == null ? "" : raw.trim();
+                if (rule.length() < 12) {
+                    continue;
+                }
+                String lower = rule.toLowerCase(Locale.ROOT);
+                if (lower.contains("tests remain in the sandbox")) {
+                    continue;
+                }
+                if (rule.startsWith("Sovereign Mentorship") && lower.contains("cosmos")) {
+                    continue; // Axiom 0 is already present as the first rule
+                }
+                if (isFallbackTemplateText(rule)) {
+                    continue;
+                }
+                if (appendUniqueRule(rule)) {
+                    added++;
+                    if (log != null) {
+                        log.append("[RESTORE] Rule recovered: ").append(compactText(rule, 70)).append('\n');
+                    }
+                }
+                if (learnedRules.size() >= 400) {
+                    break;
+                }
+            }
+        }
+        if (maxGeneration > generation) {
+            generation = maxGeneration;
+        }
+        if (added > 0) {
+            if (log != null) {
+                log.append("[RESTORE] Recovered ").append(added)
+                        .append(" rules from knowledge packets; Generation continues at ").append(generation).append(".\n");
+            }
+            pruneAndConsolidateRules(log == null ? new StringBuilder() : log);
+        }
+        return added;
+    }
+
     public synchronized int getCrystallizedCount() {
         return driftMonitor.hypothesisEngine.crystallized.size();
     }

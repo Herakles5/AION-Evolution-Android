@@ -250,6 +250,22 @@ public class MainActivity extends Activity {
         actionButtons.add(resetButton);
         content.addView(resetButton);
 
+        Button restoreButton = new Button(this);
+        restoreButton.setText("Restore rules from packets");
+        restoreButton.setOnClickListener(v -> {
+            engine = EngineStore.get(MainActivity.this);
+            int added = EngineStore.restoreFromPackets(MainActivity.this);
+            engine = EngineStore.get(MainActivity.this);
+            updateStatus();
+            refreshAutonomousStatus();
+            logView.setText(added > 0
+                    ? "Restored " + added + " rules from knowledge packets. Generation continues at "
+                            + engine.getGeneration() + "."
+                    : "No new rules to restore \u2013 knowledge packets are already reflected in the engine.");
+        });
+        actionButtons.add(restoreButton);
+        content.addView(restoreButton);
+
         statusView = new TextView(this);
         statusView.setTextSize(18);
         statusView.setPadding(0, 16, 0, 0);

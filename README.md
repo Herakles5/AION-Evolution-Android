@@ -118,6 +118,15 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   tasks (posting, messaging, payments, installs, shell commands, settings,
   permissions, factory reset), and fallback tasks include planning one real
   reversible step plus its undo and verification check.
+- Reset recovery (v2.23): an accidental "Reset" no longer loses the accumulated
+  knowledge. On first start after updating from an older version, if the state
+  looks freshly reset (generation < 10, at most 10 rules) but the knowledge
+  outbox already holds packets from earlier generations, the learned rules are
+  restored once from those packets (`KnowledgeExchange.readOutboxPackets` ->
+  `AionEngine.restoreRulesFromPackets`, guided by the same redundancy check and
+  rule hygiene) and the generation continues from the newest packet. A new
+  "Restore rules from packets" button allows manual recovery at any time;
+  Axiom 0 and the 12-rules-per-domain cap stay intact.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -145,6 +154,7 @@ engine/                      Embedded llama.cpp server + libs (arm64-v8a)
 dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2.20)
 dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2.21)
 dist/AION-Evolution-2.22.apk Prebuilt, signed APK (versionCode 33, versionName 2.22)
+dist/AION-Evolution-2.23.apk Prebuilt, signed APK (versionCode 34, versionName 2.23)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -173,7 +183,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.22.apk
+adb install -r dist/AION-Evolution-2.23.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

@@ -1,6 +1,7 @@
 package com.buddyapps.aievolutionengine;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.io.File;
@@ -21,6 +22,8 @@ public class EngineStore {
     private static final String LEGACY_STATE_FILE = "aion-state.json";
     private static final String CFS_STATE_FILE = "aion-state.cfs";
     private static final String IO_TEMP_FILE = "aion-state-io.tmp";
+    private static final String RESTORE_PREFS = "aion_restore";
+    private static final String KEY_AUTO_RESTORE_DONE = "auto_restore_done";
 
     private static AionEngine engine;
     private static volatile String cachedStatus = "Engine not loaded yet.";
@@ -39,18 +42,82 @@ public class EngineStore {
 
     public static synchronized AionEngine get(Context context) {
         Context app = context.getApplicationContext();
-        if (engine == null) {
-            AionEngine loaded = loadState(app);
-            if (loaded != null) {
-                engine = loaded;
-                cachedStatus = engine.getStatus();
-                Log.i(TAG, "Loaded saved state (Gen " + engine.getGeneration() + ")");
-            } else {
-                engine = new AionEngine();
-                cachedStatus = engine.getStatus();
-            }
-        }
+        ensureLoaded(app);
+        maybeAutoRestore(app);
         return engine;
+    }
+
+    private static void ensureLoaded(Context app) {
+        if (engine != null) {
+            return;
+        }
+        AionEngine loaded = loadState(app);
+        if (loaded != null) {
+            engine = loaded;
+            cachedStatus = engine.getStatus();
+            Log.i(TAG, "Loaded saved state (Gen " + engine.getGeneration() + ")");
+        } else {
+            engine = new AionEngine();
+            cachedStatus = engine.getStatus();
+        }
+    }
+
+    /**
+     * One-time recovery for the accidental reset of an existing installation:
+     * if the stored state looks freshly reset (very low generation, hardly any
+     * rules) but the knowledge outbox already holds packets from earlier
+     * generations, the rules are restored from those packets. Runs at most once
+     * per installation; the manual "Restore rules from packets" button stays
+     * available afterwards.
+     */
+    private static void maybeAutoRestore(Context app) {
+        try {
+            SharedPreferences prefs = app.getSharedPreferences(RESTORE_PREFS, Context.MODE_PRIVATE);
+            if (prefs.getBoolean(KEY_AUTO_RESTORE_DONE, false)) {
+                return;
+            }
+            boolean looksFresh = engine.getGeneration() < 10 && engine.getLearnedRules().size() <= 10;
+            if (looksFresh) {
+                KnowledgeExchange.RestoredPackets packets = KnowledgeExchange.readOutboxPackets(app);
+                if (packets.packetCount > 0 && packets.maxGeneration >= 20 && !packets.rules.isEmpty()) {
+                    int added = restoreIntoEngine(app, packets);
+                    Log.i(TAG, "Auto-restored " + added + " rules from " + packets.packetCount
+                            + " packets (Gen " + engine.getGeneration() + ")");
+                }
+            }
+            prefs.edit().putBoolean(KEY_AUTO_RESTORE_DONE, true).apply();
+        } catch (Throwable t) {
+            Log.e(TAG, "Auto restore from packets failed: " + t);
+        }
+    }
+
+    /** Manual restore trigger for the "Restore rules from packets" button. */
+    public static synchronized int restoreFromPackets(Context context) {
+        Context app = context.getApplicationContext();
+        ensureLoaded(app);
+        try {
+            KnowledgeExchange.RestoredPackets packets = KnowledgeExchange.readOutboxPackets(app);
+            if (packets.packetCount == 0 || packets.rules.isEmpty()) {
+                return 0;
+            }
+            return restoreIntoEngine(app, packets);
+        } catch (Throwable t) {
+            Log.e(TAG, "Restore from packets failed: " + t);
+            return 0;
+        }
+    }
+
+    private static int restoreIntoEngine(Context app, KnowledgeExchange.RestoredPackets packets) {
+        StringBuilder log = new StringBuilder();
+        int added = engine.restoreRulesFromPackets(packets.maxGeneration, packets.rules, log);
+        if (engine.getGeneration() >= packets.maxGeneration) {
+            saveState(app, engine);
+            cachedStatus = engine.getStatus();
+        }
+        if (log.length() > 0) {
+            Log.i(TAG, log.toString().trim());
+        }
+        return added;
     }
 
     public static synchronized void saveIfCurrent(Context context, AionEngine candidate) {

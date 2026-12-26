@@ -176,6 +176,70 @@ public class KnowledgeExchange {
         }
     }
 
+    /** Rules and metadata recovered from exported knowledge packets (e.g. after a reset). */
+    public static final class RestoredPackets {
+        public final List<String> rules = new ArrayList<>();
+        public int packetCount;
+        public int maxGeneration;
+    }
+
+    /**
+     * Reads all packets in the local outbox and extracts the rule text from each
+     * packet's content (after "->" when present). Used to restore learned rules
+     * after an accidental reset. Rules are ordered oldest to newest so that rule
+     * hygiene keeps the newest ones when a domain reaches its cap.
+     */
+    public static RestoredPackets readOutboxPackets(Context context) {
+        RestoredPackets result = new RestoredPackets();
+        File dir = outboxDir(context);
+        File[] files = dir == null ? null : dir.listFiles((d, name) -> name.endsWith(".json"));
+        if (files == null) {
+            return result;
+        }
+        List<Object[]> entries = new ArrayList<>(); // {Integer gen, String name, String rule}
+        for (File f : files) {
+            try {
+                JSONObject p = new JSONObject(readAll(f));
+                result.packetCount++;
+                int gen = p.optInt("generation", 0);
+                if (gen > result.maxGeneration) {
+                    result.maxGeneration = gen;
+                }
+                String content = p.optString("content", "").trim();
+                if (content.length() < 12) {
+                    continue;
+                }
+                int arrow = content.indexOf("->");
+                String rule = arrow >= 0 ? content.substring(arrow + 2).trim() : content;
+                if (rule.length() < 12) {
+                    continue;
+                }
+                String low = rule.toLowerCase(Locale.US);
+                if (low.contains("tests remain in the sandbox")) {
+                    continue; // old Axiom 0 wording; the current Axiom 0 is already set
+                }
+                if (!isValidRule(rule)) {
+                    continue;
+                }
+                entries.add(new Object[]{gen, f.getName(), rule});
+            } catch (Exception ignored) {
+            }
+        }
+        entries.sort((a, b) -> {
+            int cmp = Integer.compare((Integer) a[0], (Integer) b[0]);
+            return cmp != 0 ? cmp : ((String) a[1]).compareTo((String) b[1]);
+        });
+        LinkedHashMap<String, String> unique = new LinkedHashMap<>();
+        for (Object[] e : entries) {
+            String rule = (String) e[2];
+            String key = rule.toLowerCase(Locale.US);
+            unique.remove(key); // newest wording moves to the end
+            unique.put(key, rule);
+        }
+        result.rules.addAll(unique.values());
+        return result;
+    }
+
     public static List<JSONObject> importPackets(File inboxDir, Set<String> seenHashes) throws Exception {
         List<JSONObject> accepted = new ArrayList<>();
         File[] files = inboxDir.listFiles((d, name) -> name.endsWith(".json"));
