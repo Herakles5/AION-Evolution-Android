@@ -42,8 +42,16 @@ public class LocalServer {
         }
     }
 
-    /** Beendet die von der App gestartete Engine, um Arbeitsspeicher freizugeben. */
+    /**
+     * Beendet die von der App gestartete Engine, um Arbeitsspeicher freizugeben.
+     * Solange eine Begleit-App (z. B. Curiosity Assistant) an den EngineGateService
+     * gebunden ist, bleibt die Engine jedoch am Laufen, damit deren laufende oder
+     * naechste Anfrage nicht mitten im Betrieb abgebrochen wird.
+     */
     public static synchronized void stop() {
+        if (EngineGateService.hasCompanionClient()) {
+            return;
+        }
         if (process != null) {
             Process running = process;
             process = null;
@@ -84,7 +92,7 @@ public class LocalServer {
                         "-m", model.getAbsolutePath(),
                         "--host", "127.0.0.1",
                         "--port", String.valueOf(PORT),
-                        "-c", "512",
+                        "-c", "1024",
                         "-t", "4",
                         "--no-repack",
                         "--fit", "off");

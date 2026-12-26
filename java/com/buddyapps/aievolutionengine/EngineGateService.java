@@ -23,7 +23,20 @@ public class EngineGateService extends Service {
     public static final int MSG_START = 1;
     public static final int MSG_PING = 2;
 
+    /** True while a companion app (e.g. Curiosity Assistant) is bound to this service. */
+    private static volatile boolean companionBound = false;
+
     private Messenger messenger;
+
+    /**
+     * Whether a companion app currently holds a binding. While that is the case the
+     * bundled llama-server must not be stopped by AION's own cycles, otherwise an
+     * in-flight companion request would be killed (timeout) or would have to wait
+     * for a slow cold start again.
+     */
+    public static boolean hasCompanionClient() {
+        return companionBound;
+    }
 
     @Override
     public void onCreate() {
@@ -52,6 +65,19 @@ public class EngineGateService extends Service {
 
     @Override
     public IBinder onBind(Intent intent) {
+        companionBound = true;
         return messenger == null ? null : messenger.getBinder();
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        companionBound = false;
+        return false;
+    }
+
+    @Override
+    public void onDestroy() {
+        companionBound = false;
+        super.onDestroy();
     }
 }

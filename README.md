@@ -134,6 +134,13 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   and recomputes the next cycle from the end of the last cycle, updating the
   status notification right away instead of only after the next cycle. The
   thermal cooldown stays fixed at 3 minutes.
+- Companion-safe local engine (v2.25): `EngineGateService` now tracks whether a
+  companion app is bound (`hasCompanionClient()`), and `LocalServer.stop()` keeps
+  the bundled llama-server alive while that is the case, so AION's own cycles no
+  longer kill an in-flight request from Curiosity Assistant. The server now runs
+  with `-c 1024` (shared KV pool for the auto-detected parallel slots) so AION's
+  cycles and companion requests fit side by side. This makes the on-device Qwen
+  path reliable even when free online fallbacks are rate-limited.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -163,6 +170,7 @@ dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2
 dist/AION-Evolution-2.22.apk Prebuilt, signed APK (versionCode 33, versionName 2.22)
 dist/AION-Evolution-2.23.apk Prebuilt, signed APK (versionCode 34, versionName 2.23)
 dist/AION-Evolution-2.24.apk Prebuilt, signed APK (versionCode 35, versionName 2.24)
+dist/AION-Evolution-2.25.apk Prebuilt, signed APK (versionCode 36, versionName 2.25)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -191,7 +199,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.24.apk
+adb install -r dist/AION-Evolution-2.25.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
