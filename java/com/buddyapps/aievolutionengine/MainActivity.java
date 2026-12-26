@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
         content.addView(liveMonitorView);
 
         TextView intervalLabel = new TextView(this);
-        intervalLabel.setText("Interval between cycles (minutes):");
+        intervalLabel.setText("Interval between cycles (minutes, applies immediately):");
         intervalLabel.setTextSize(14);
         content.addView(intervalLabel);
 
@@ -147,6 +147,20 @@ public class MainActivity extends Activity {
         intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         intervalInput.setSingleLine(true);
         intervalInput.setText(String.valueOf(EvolutionService.getIntervalMinutes(this)));
+        intervalInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                applyIntervalFromInput();
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
         content.addView(intervalInput);
 
         Button startAutonomousButton = new Button(this);
@@ -308,6 +322,7 @@ public class MainActivity extends Activity {
 
     private void startAutonomous() {
         int minutes = parseIntervalInput();
+        boolean wasEnabled = EvolutionService.isAutonomousEnabled(this);
         intervalInput.setText(String.valueOf(minutes));
         SharedPreferences prefs = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
         prefs.edit()
@@ -321,7 +336,43 @@ public class MainActivity extends Activity {
         }
 
         startEvolutionService();
-        appendLog("Autonomous mode started (interval " + minutes + " min). The evolution cycle now keeps running in the background; new insights appear as notifications.");
+        appendLog(wasEnabled
+                ? "Interval updated to " + minutes + " min. Autonomous mode keeps running in the background."
+                : "Autonomous mode started (interval " + minutes + " min). The evolution cycle now keeps running in the background; new insights appear as notifications.");
+        refreshAutonomousStatus();
+    }
+
+    /**
+     * Called whenever the interval field changes. While autonomous mode is ON a valid
+     * value (1-720) is written to the service preferences right away; the running
+     * service picks it up within a second and reschedules the next cycle.
+     */
+    private void applyIntervalFromInput() {
+        if (intervalInput == null) {
+            return;
+        }
+        String raw = intervalInput.getText().toString().trim();
+        if (raw.isEmpty()) {
+            return;
+        }
+        int value;
+        try {
+            value = Integer.parseInt(raw);
+        } catch (Exception e) {
+            return;
+        }
+        if (value < 1 || value > 720) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+        if (!prefs.getBoolean(EvolutionService.KEY_ENABLED, false)) {
+            return;
+        }
+        if (prefs.getInt(EvolutionService.KEY_INTERVAL, EvolutionService.DEFAULT_INTERVAL_MINUTES) == value) {
+            return;
+        }
+        prefs.edit().putInt(EvolutionService.KEY_INTERVAL, value).apply();
+        // The running service re-reads the interval every second and updates NEXT_RUN itself.
         refreshAutonomousStatus();
     }
 

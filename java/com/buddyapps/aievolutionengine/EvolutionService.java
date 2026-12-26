@@ -166,7 +166,6 @@ public class EvolutionService extends Service {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         Log.i(TAG, "Autonomous evolution cycle started");
         while (running) {
-            int interval = getIntervalMinutes(this);
             long started = System.currentTimeMillis();
             prefs.edit()
                     .putLong(KEY_LAST_RUN, started)
@@ -219,23 +218,51 @@ public class EvolutionService extends Service {
             if (!running) {
                 break;
             }
-            long next = thermalPauseUntil > 0
-                    ? thermalPauseUntil
-                    : System.currentTimeMillis() + interval * 60000L;
-            prefs.edit().putLong(KEY_NEXT_RUN, next).apply();
-            String idleText = thermalPauseUntil > 0
-                    ? "Cooling down – checking again in 3 min"
-                    : "Idle – next cycle in " + interval + " min (Gen " + currentGeneration() + ")";
-            updateStatusNotification(idleText);
-            Log.i(TAG, idleText);
-
-            while (running && System.currentTimeMillis() < next) {
-                long remaining = next - System.currentTimeMillis();
-                try {
-                    Thread.sleep(Math.min(remaining, 1000L));
-                } catch (InterruptedException e) {
-                    if (!running) {
+            long cycleFinishedAt = System.currentTimeMillis();
+            if (thermalPauseUntil > 0) {
+                prefs.edit().putLong(KEY_NEXT_RUN, thermalPauseUntil).apply();
+                String coolText = "Cooling down – checking again in 3 min";
+                updateStatusNotification(coolText);
+                Log.i(TAG, coolText);
+                while (running && System.currentTimeMillis() < thermalPauseUntil) {
+                    long remaining = thermalPauseUntil - System.currentTimeMillis();
+                    try {
+                        Thread.sleep(Math.min(remaining, 1000L));
+                    } catch (InterruptedException e) {
+                        if (!running) {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // The wait is recomputed every second from the current interval setting, so a
+                // changed interval (e.g. 3 -> 1 min in the UI) takes effect immediately instead
+                // of only after the next cycle.
+                int lastLoggedInterval = getIntervalMinutes(this);
+                prefs.edit().putLong(KEY_NEXT_RUN, cycleFinishedAt + lastLoggedInterval * 60000L).apply();
+                String idleText = "Idle – next cycle in " + lastLoggedInterval + " min (Gen " + currentGeneration() + ")";
+                updateStatusNotification(idleText);
+                Log.i(TAG, idleText);
+                while (running) {
+                    int currentInterval = getIntervalMinutes(this);
+                    long target = cycleFinishedAt + currentInterval * 60000L;
+                    if (currentInterval != lastLoggedInterval) {
+                        lastLoggedInterval = currentInterval;
+                        prefs.edit().putLong(KEY_NEXT_RUN, target).apply();
+                        String updatedText = "Idle – next cycle in " + currentInterval + " min (Gen " + currentGeneration() + ")";
+                        updateStatusNotification(updatedText);
+                        Log.i(TAG, "Interval changed: " + updatedText);
+                    }
+                    if (System.currentTimeMillis() >= target) {
                         break;
+                    }
+                    long remaining = target - System.currentTimeMillis();
+                    try {
+                        Thread.sleep(Math.min(remaining, 1000L));
+                    } catch (InterruptedException e) {
+                        if (!running) {
+                            break;
+                        }
                     }
                 }
             }

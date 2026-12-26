@@ -127,6 +127,13 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   rule hygiene) and the generation continues from the newest packet. A new
   "Restore rules from packets" button allows manual recovery at any time;
   Axiom 0 and the 12-rules-per-domain cap stay intact.
+- Immediate interval changes (v2.24): editing the interval field while
+  autonomous mode is ON saves the new value (1-720 minutes) immediately via a
+  `TextWatcher` and refreshes the status line; the background service
+  (`EvolutionService.runLoop`) re-reads the interval every second while waiting
+  and recomputes the next cycle from the end of the last cycle, updating the
+  status notification right away instead of only after the next cycle. The
+  thermal cooldown stays fixed at 3 minutes.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -155,6 +162,7 @@ dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2
 dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2.21)
 dist/AION-Evolution-2.22.apk Prebuilt, signed APK (versionCode 33, versionName 2.22)
 dist/AION-Evolution-2.23.apk Prebuilt, signed APK (versionCode 34, versionName 2.23)
+dist/AION-Evolution-2.24.apk Prebuilt, signed APK (versionCode 35, versionName 2.24)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -183,7 +191,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.23.apk
+adb install -r dist/AION-Evolution-2.24.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
