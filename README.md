@@ -102,6 +102,13 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
 - Autonomy safety gate (v2.16): planned/executed tasks pass a local safety pre-check
   (`isTaskSafeForAutonomy`) before they run; unsafe or non-concrete self-chosen tasks
   are skipped and logged, so autonomous starts stay within safe/reversible bounds.
+- Companion engine gate (v2.21): the exported `EngineGateService` (action
+  `com.buddyapps.aievolutionengine.ENGINE`) lets companion apps such as
+  Curiosity Assistant bind to AION and ask it (Messenger `MSG_START=1` /
+  `MSG_PING=2`, reply `arg1=1` on success or `arg1=0` with an `error` string) to
+  start the bundled on-device Qwen server on `127.0.0.1:8080` and keep the
+  process alive while bound. This gives other local apps a private, offline
+  answer path without any cloud key.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -124,8 +131,10 @@ java/com/buddyapps/aievolutionengine/
   SelfModel.java             Identity, values, state and value check
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
+  EngineGateService.java     Exported Messenger gate so companion apps can start/keep the local engine (v2.21)
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
 dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2.20)
+dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2.21)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -154,7 +163,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.20.apk
+adb install -r dist/AION-Evolution-2.21.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

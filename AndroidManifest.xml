@@ -15,6 +15,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".EngineGateService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.buddyapps.aievolutionengine.ENGINE" />
+            </intent-filter>
+        </service>
         <service android:name=".EvolutionService"
             android:exported="false"
             android:stopWithTask="false"
