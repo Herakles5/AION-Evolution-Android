@@ -78,10 +78,9 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
             "community/YoannDev90/vercel-nemotron-3.5-lightning:free",
             "community/scriptsnsenses-sys/gpt-6-luna:free"
     };
-    /** Low-cost paid_only=false models (accept the free signup Quest balance as backup). */
+    /** Low-cost non-reasoning paid_only=false model (accepts free Quest balance). */
     private static final String[] AUTO_BACKUP_MODELS = {
-            "tencent/hy4.1-flash",
-            "openai/gpt-5.4-nano"
+            "tencent/hy4.1-flash"
     };
 
     private static final Object ANON_LOCK = new Object();
@@ -202,12 +201,35 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
                 apiKey = apiKey.trim();
             }
 
+            // text.pollinations.ai ignores sk_ secret keys and still applies the anonymous
+            // 1-reply/45s IP limit. Secret keys belong on gen.pollinations.ai with model auto.
+            if (apiKey.startsWith("sk_") && isClassicEndpoint(url)) {
+                url = GEN_URL;
+                if (model.isEmpty() || DEFAULT_MODEL.equalsIgnoreCase(model)) {
+                    model = AUTO_MODEL;
+                }
+                prefs.edit()
+                        .putString(KEY_URL, url)
+                        .putString(KEY_MODEL, model)
+                        .putLong(KEY_ANON_NEXT_ALLOWED, 0L)
+                        .apply();
+                synchronized (STATE_LOCK) {
+                    modelCooldownUntil.clear();
+                    anonNextAllowedAtStatic = 0L;
+                }
+                Log.i(TAG, "DualBox: auto-migrated sk_ key from classic to gen.pollinations.ai (model=" + model + ")");
+            }
             boolean classic = isClassicEndpoint(url);
             boolean genEndpoint = isGenEndpoint(url);
             List<String> candidates = buildCandidates(url, model, apiKey, genEndpoint);
 
             if (!isAllowedEndpointUrl(url)) {
                 remoteError = "Rejected insecure/invalid URL (use https://): " + trim(url, 60);
+            } else if (genEndpoint && apiKey.startsWith("pk_")) {
+                remoteError = "pk_ publishable key rejected by Pollinations (need secret key sk_...)";
+                prefs.edit().putString(KEY_AUTH_ERROR,
+                        "Pollinations rejects pk_ keys for chat. Paste a secret key (sk_...) from https://enter.pollinations.ai/keys.")
+                        .apply();
             } else if (classic && apiKey.isEmpty()) {
                 try {
                     RemoteResult reply = tryClassicWithBackoff(prefs, url, model, prompt);
@@ -385,7 +407,7 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
         return "gen.pollinations.ai".equalsIgnoreCase(hostOf(url));
     }
 
-    private static boolean isClassicEndpoint(String url) {
+    public static boolean isClassicEndpoint(String url) {
         return "text.pollinations.ai".equalsIgnoreCase(hostOf(url));
     }
 

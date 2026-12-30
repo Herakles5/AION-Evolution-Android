@@ -31,6 +31,11 @@ public class ModelInstaller {
 
     public static final long MIN_MODEL_BYTES = 1_000_000_000L;
 
+    private static boolean isPlausibleModelSize(long len) {
+        return len >= MIN_MODEL_BYTES
+                && (len == LocalServer.MODEL_BYTES || len >= 1_180_000_000L);
+    }
+
     /** Returns null when a plausible GGUF model is present, otherwise a short reason. */
     public static String checkInstalled(Context context) {
         File model = LocalServer.modelFile(context);
@@ -38,7 +43,7 @@ public class ModelInstaller {
             return "not installed";
         }
         long len = model.length();
-        if (len < MIN_MODEL_BYTES || (len != LocalServer.MODEL_BYTES && len < 1_180_000_000L)) {
+        if (!isPlausibleModelSize(len)) {
             return "incomplete (" + (len / (1024 * 1024)) + " MB)";
         }
         if (!hasGgufMagic(model)) {
@@ -119,10 +124,11 @@ public class ModelInstaller {
                 return "Incomplete copy (" + (total / (1024 * 1024)) + " of "
                         + (expectedSize / (1024 * 1024)) + " MB).";
             }
-            if (total < MIN_MODEL_BYTES) {
+            if (!isPlausibleModelSize(total)) {
                 //noinspection ResultOfMethodCallIgnored
                 part.delete();
-                return "File too small (" + (total / (1024 * 1024)) + " MB) – expected ~1.2 GB GGUF model.";
+                return "File size looks incomplete (" + (total / (1024 * 1024))
+                        + " MB) – expected ~1158 MB Qwen3.5-2B GGUF model.";
             }
             return moveIntoPlace(part, dest, progress);
         } catch (Exception e) {

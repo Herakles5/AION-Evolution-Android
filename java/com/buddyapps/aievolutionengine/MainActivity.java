@@ -686,6 +686,19 @@ public class MainActivity extends Activity {
         String url = remoteUrlInput.getText().toString().trim();
         String model = remoteModelInput.getText().toString().trim();
         String key = remoteKeyInput.getText().toString().trim();
+        // Manual settings override any still-running browser login polling.
+        synchronized (LOGIN_LOCK) {
+            loginGeneration++;
+        }
+        boolean migratedSk = false;
+        if (!key.isEmpty() && key.startsWith("sk_")
+                && (url.isEmpty() || DualBoxProvider.isClassicEndpoint(url))) {
+            url = DualBoxProvider.GEN_URL;
+            if (model.isEmpty() || DualBoxProvider.DEFAULT_MODEL.equalsIgnoreCase(model)) {
+                model = DualBoxProvider.AUTO_MODEL;
+            }
+            migratedSk = true;
+        }
         if (url.isEmpty()) {
             url = key.isEmpty() ? DualBoxProvider.DEFAULT_URL : DualBoxProvider.GEN_URL;
         }
@@ -698,19 +711,32 @@ public class MainActivity extends Activity {
             model = url.contains("gen.pollinations.ai") && !key.isEmpty()
                     ? DualBoxProvider.AUTO_MODEL : DualBoxProvider.DEFAULT_MODEL;
         }
+        String authWarning = "";
+        if (key.startsWith("pk_")) {
+            authWarning = "pk_ keys cannot run chat requests on Pollinations. Please create a SECRET key (sk_...) at https://enter.pollinations.ai/keys and paste that.";
+        }
         getSharedPreferences(DualBoxProvider.PREFS, MODE_PRIVATE).edit()
                 .putString(DualBoxProvider.KEY_URL, url)
                 .putString(DualBoxProvider.KEY_MODEL, model)
                 .putString(DualBoxProvider.KEY_API_KEY, key)
                 .putBoolean(DualBoxProvider.KEY_ENABLED, true)
-                .putString(DualBoxProvider.KEY_AUTH_ERROR, "")
+                .putString(DualBoxProvider.KEY_AUTH_ERROR, authWarning)
                 .apply();
         DualBoxProvider.clearCooldowns(this);
         refreshRemoteInputs();
+        if (loginStatusView != null) {
+            loginStatusView.setText(migratedSk
+                    ? "Saved ✓ Secret sk_ key automatically connected to Gen API (gen.pollinations.ai, model auto)."
+                    : (authWarning.isEmpty() ? "Online settings saved manually." : "⚠ " + authWarning));
+        }
         aiBackendView.setText(DualBoxProvider.describeCurrent(this));
         appendLog("Online AI settings saved: model=" + model + ", endpoint=" + url
-                + (key.isEmpty() ? " (keyless)" : " (with API key)"));
-        Toast.makeText(this, "Online settings saved", Toast.LENGTH_SHORT).show();
+                + (key.isEmpty() ? " (keyless)" : " (with API key)")
+                + (migratedSk ? " [auto-switched sk_ key from classic URL to Gen API]" : ""));
+        Toast.makeText(this, migratedSk
+                ? "Saved – sk_ key switched to gen.pollinations.ai (auto model)"
+                : (authWarning.isEmpty() ? "Online settings saved" : "Saved, but pk_ key cannot run chat – need sk_ key"),
+                Toast.LENGTH_LONG).show();
     }
 
     private void pickModelFile() {
@@ -875,11 +901,17 @@ public class MainActivity extends Activity {
                     try {
                         result = PollinationsLogin.pollOnce(dc.deviceCode);
                     } catch (Exception pollError) {
-                        String msg = pollError.getMessage() == null ? "" : pollError.getMessage();
-                        // Permanent outcomes end the flow; transient 5xx/network blips keep polling.
-                        if (msg.contains("Login denied") || msg.contains("access_denied")
-                                || msg.contains("expired_token") || msg.contains("code expired")
-                                || msg.contains("Invalid device") || msg.contains("Unknown device")) {
+                        boolean transientError;
+                        if (pollError instanceof PollinationsLogin.HttpStatusException) {
+                            int sc = ((PollinationsLogin.HttpStatusException) pollError).statusCode;
+                            transientError = (sc == 408 || sc == 429 || sc >= 500);
+                        } else {
+                            String msg = pollError.getMessage() == null ? "" : pollError.getMessage();
+                            // Socket timeouts/DNS blips are transient; explicit API refusals are not.
+                            transientError = !msg.startsWith("Pollinations login failed:")
+                                    && !msg.contains("access_denied") && !msg.contains("expired_token");
+                        }
+                        if (!transientError) {
                             throw pollError;
                         }
                         intervalMs = Math.min(intervalMs + 5000L, 30000L);

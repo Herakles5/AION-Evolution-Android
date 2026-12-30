@@ -161,6 +161,7 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   progress and free-space checks, verified via `.part` + atomic rename and GGUF
   header check; `LocalServer` reloads when the model file changes. Also adds
   manual URL/model/key fields and a "Test AI connection now" button.
+- Endpoint auto-fix for secret keys (v2.28): `text.pollinations.ai/openai` ignores Bearer keys and treats requests as anonymous. If an `sk_` secret key is saved (or auto-detected later) with a classic `text.pollinations.ai` URL, the app now switches automatically to `https://gen.pollinations.ai/v1/chat/completions` with model `auto` (using free models first). Manual settings also cancel any pending browser login polling and warn when a `pk_` publishable key is pasted (Pollinations rejects `pk_` for chat – use an `sk_` secret key from `https://enter.pollinations.ai/keys`).
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -194,6 +195,7 @@ dist/AION-Evolution-2.23.apk Prebuilt, signed APK (versionCode 34, versionName 2
 dist/AION-Evolution-2.24.apk Prebuilt, signed APK (versionCode 35, versionName 2.24)
 dist/AION-Evolution-2.25.apk Prebuilt, signed APK (versionCode 36, versionName 2.25)
 dist/AION-Evolution-2.27.apk Prebuilt, signed APK (versionCode 38, versionName 2.27)
+dist/AION-Evolution-2.28.apk Prebuilt, signed APK (versionCode 39, versionName 2.28)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -227,7 +229,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.27.apk
+adb install -r dist/AION-Evolution-2.28.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
