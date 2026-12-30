@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -355,6 +356,11 @@ public class MainActivity extends Activity {
         githubPushButton.setOnClickListener(v -> pushKnowledgeNow());
         content.addView(githubPushButton);
 
+        Button githubPullButton = new Button(this);
+        githubPullButton.setText("Pull shared rules from GitHub hub");
+        githubPullButton.setOnClickListener(v -> pullKnowledgeNow());
+        content.addView(githubPullButton);
+
         githubStatusView = new TextView(this);
         githubStatusView.setTextSize(14);
         githubStatusView.setPadding(0, 8, 0, 16);
@@ -404,6 +410,29 @@ public class MainActivity extends Activity {
         updateStatus();
         refreshAutonomousStatus();
         logView.setText("Java port with built-in local engine started.");
+        maybeAutoPullSharedRules();
+    }
+
+    /** A fresh/second device with only a few local packets pulls the shared hub once so its
+     * learned rules catch up with the other device instead of restoring just the default rules. */
+    private void maybeAutoPullSharedRules() {
+        File[] local = KnowledgeExchange.outboxDir(this)
+                .listFiles((d, name) -> name.endsWith(".json"));
+        int localCount = local == null ? 0 : local.length;
+        SharedPreferences prefs = getSharedPreferences("aion_hub_pull", MODE_PRIVATE);
+        if (localCount > 10 || prefs.getBoolean("auto_pull_done", false)) {
+            return;
+        }
+        prefs.edit().putBoolean("auto_pull_done", true).apply();
+        new Thread(() -> {
+            KnowledgeHubPuller.Result res = KnowledgeHubPuller.pull(MainActivity.this);
+            runOnUiThread(() -> {
+                engine = EngineStore.get(MainActivity.this);
+                updateStatus();
+                githubStatusView.setText(KnowledgeHubPusher.describeStatus(MainActivity.this));
+                appendLog("Shared hub sync: " + res.describe());
+            });
+        }, "aion-github-auto-pull").start();
     }
 
     @Override
@@ -1198,6 +1227,22 @@ public class MainActivity extends Activity {
                 Toast.makeText(MainActivity.this, result, Toast.LENGTH_LONG).show();
             });
         }, "aion-github-push-manual").start();
+    }
+
+    private void pullKnowledgeNow() {
+        appendLog("Pulling shared knowledge packets from GitHub hub…");
+        Toast.makeText(this, "Syncing shared rules from GitHub…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            KnowledgeHubPuller.Result result = KnowledgeHubPuller.pull(MainActivity.this);
+            final String message = result.describe();
+            runOnUiThread(() -> {
+                engine = EngineStore.get(MainActivity.this);
+                updateStatus();
+                githubStatusView.setText(KnowledgeHubPusher.describeStatus(MainActivity.this));
+                appendLog(message);
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            });
+        }, "aion-github-pull-manual").start();
     }
 
     private void appendLog(String entry) {

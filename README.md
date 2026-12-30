@@ -87,6 +87,12 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   (`POST http://127.0.0.1:8099/config/github`, `POST /push`, `GET /config/github`)
   lets the companion Linux side configure it without the token appearing in logs.
   The main screen shows the auto-push status and has settings + manual push buttons.
+- Two-phone hub sync (v2.29): `KnowledgeHubPuller` downloads knowledge packets from
+  the configured GitHub repo/branch into the local outbox (verifying schema and SHA-256
+  hash), then folds the learned rules into the engine. A fresh or second phone pulls
+  automatically once on startup when it has fewer than 10 local packets, or any device
+  can tap "Pull shared rules from GitHub hub". Combined with auto-push, both phones
+  share their learned rules through the same hub.
 - AI backend indicator (v2.18): the main screen shows a live panel with the
   backend/model that answered last — the resolved online AI model name and
   endpoint (parsed from the OpenAI-compatible response) or "Local Qwen model
@@ -229,7 +235,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.28.apk
+adb install -r dist/AION-Evolution-2.29.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

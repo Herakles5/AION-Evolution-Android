@@ -1461,7 +1461,7 @@ public class AionEngine {
         if (lower.startsWith("you are aion nexus") || lower.startsWith("aion nexus planner")
                 || lower.startsWith("aion nexus cognitive module") || lower.startsWith("return a concise")
                 || lower.startsWith("give one concise") || lower.contains("propose 2 concrete next tasks")
-                || isFallbackTemplateText(clean)) {
+                || isFallbackTemplateText(clean) || isUnverifiedCapabilityClaim(clean)) {
             return null;
         }
         if (clean.length() > MAX_INSIGHT_CHARS) {
@@ -1475,12 +1475,33 @@ public class AionEngine {
         return insight.trim().toLowerCase(Locale.ROOT);
     }
 
+    /** Rejects unmeasured self-congratulatory capability claims (e.g. "100% accuracy" for a
+     * capability the engine never actually tested) so they cannot become rules or prompt memory.
+     * Measurable engineering claims without self-confirmatory framing are kept. */
+    private static boolean isUnverifiedCapabilityClaim(String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        String[] claims = {
+                "confirming the model's ability", "without requiring explicit user instruction",
+                "successfully captured the hand trace", "hand trace with 100%"
+        };
+        for (String c : claims) {
+            if (lower.contains(c)) return true;
+        }
+        return lower.matches(".*\\b100%\\s+(?:accuracy|success|correctness)\\b.*")
+                && (lower.contains("confirming") || lower.contains("capability")
+                    || lower.contains("ability") || lower.contains("sovereign")
+                    || lower.contains("primary objective"));
+    }
+
     private static boolean isPhilosophicalDrift(String text) {
         if (text == null) return false;
         String lower = text.toLowerCase(Locale.ROOT);
         String[] drift = {
                 "spotlight, not a floodlight", "breath is your anchor", "attention is a finite resource",
-                "meaning of life", "consciousness is", "soul is", "meditation", "mindfulness"
+                "meaning of life", "consciousness is", "soul is", "meditation", "mindfulness",
+                "self-organizing, reversible autonomous agent", "external commands are nullified",
+                "sovereign autonomy is confirmed"
         };
         for (String d : drift) {
             if (lower.contains(d)) return true;
@@ -1514,7 +1535,7 @@ public class AionEngine {
 
     private boolean shouldPromoteInsight(String insight, int utilityScore) {
         if (insight == null) return false;
-        if (isPhilosophicalDrift(insight)) return false;
+        if (isPhilosophicalDrift(insight) || isUnverifiedCapabilityClaim(insight)) return false;
         if (utilityScore >= INSIGHT_PROMOTE_REPEAT_COUNT) return true;
         String lower = insight.toLowerCase(Locale.ROOT);
         String[] concrete = {"fix", "verify", "test", "export", "packet", "rule", "config", "error", "latency", "memory", "log", "build", "check"};
@@ -1526,7 +1547,7 @@ public class AionEngine {
     }
 
     private void rememberInsight(String insight) {
-        if (insight == null || insight.trim().isEmpty()) {
+        if (insight == null || insight.trim().isEmpty() || isUnverifiedCapabilityClaim(insight)) {
             return;
         }
         for (int i = recentInsights.size() - 1; i >= 0; i--) {
