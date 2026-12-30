@@ -202,6 +202,8 @@ dist/AION-Evolution-2.24.apk Prebuilt, signed APK (versionCode 35, versionName 2
 dist/AION-Evolution-2.25.apk Prebuilt, signed APK (versionCode 36, versionName 2.25)
 dist/AION-Evolution-2.27.apk Prebuilt, signed APK (versionCode 38, versionName 2.27)
 dist/AION-Evolution-2.28.apk Prebuilt, signed APK (versionCode 39, versionName 2.28)
+dist/AION-Evolution-2.29.apk Prebuilt, signed APK (versionCode 40, versionName 2.29)
+dist/AION-Evolution-2.30.apk Prebuilt, signed APK (versionCode 41, versionName 2.30)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -235,7 +237,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.29.apk
+adb install -r dist/AION-Evolution-2.30.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

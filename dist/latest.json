@@ -1,0 +1,10 @@
+{
+  "schema": "aion.apk.update.v1",
+  "package": "com.buddyapps.aievolutionengine",
+  "versionCode": 41,
+  "versionName": "2.30",
+  "apk": "AION-Evolution-2.30.apk",
+  "path": "dist/AION-Evolution-2.30.apk",
+  "sha256": "2612cfd6f243b0d3f60f0006617c1bcde992cb5b4188aa105e8b91da688bf4bc",
+  "released": "2026-12-30"
+}
