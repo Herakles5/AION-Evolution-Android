@@ -54,6 +54,10 @@ public class EvolutionService extends Service {
     private static final int NOTIF_STATUS = 1001;
     private static final int NOTIF_INSIGHT_BASE = 2000;
 
+    private static final String UPDATE_PREFS = "app_update_prefs";
+    private static final String KEY_LAST_UPDATE_CHECK = "last_check";
+    private static final long UPDATE_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+
     private static volatile boolean running = false;
 
     private NotificationManager notificationManager;
@@ -214,6 +218,10 @@ public class EvolutionService extends Service {
             } finally {
                 releaseWakeLock();
             }
+
+            // Periodic in-app update check (throttled to 24h). Runs on this worker thread
+            // ("aion-autonomous", not the main thread), so network/download is allowed.
+            checkForAppUpdate();
 
             if (!running) {
                 break;
@@ -470,6 +478,87 @@ public class EvolutionService extends Service {
                 .build();
         int id = NOTIF_INSIGHT_BASE + (Math.abs(generation) % 1000);
         notificationManager.notify(id, notification);
+    }
+
+    private void checkForAppUpdate() {
+        try {
+            SharedPreferences updatePrefs = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            long lastCheck = updatePrefs.getLong(KEY_LAST_UPDATE_CHECK, 0L);
+            if (now - lastCheck < UPDATE_CHECK_INTERVAL_MS) {
+                return;
+            }
+            // Record attempt timestamp (even on failure) to avoid hammering when offline.
+            updatePrefs.edit().putLong(KEY_LAST_UPDATE_CHECK, now).apply();
+
+            AppUpdater.UpdateInfo info = AppUpdater.check(this);
+            if (info == null) {
+                Log.i(TAG, "App update check: no update available.");
+                return;
+            }
+
+            String versionLabel = (info.versionName == null || info.versionName.trim().isEmpty())
+                    ? String.valueOf(info.versionCode) : info.versionName.trim();
+            String msg = "Update " + versionLabel + " available \u2013 downloading\u2026";
+            Log.i(TAG, "App update available: " + versionLabel + " (" + info.apkName + ")");
+            appendEventLog("App update: " + msg);
+            updateStatusNotification(msg);
+
+            File dir = new File(getFilesDir(), "updates");
+            if (!dir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+            }
+            File target = new File(dir, info.apkName);
+            File[] existing = dir.listFiles();
+            if (existing != null) {
+                for (File f : existing) {
+                    if (f == null) continue;
+                    if (target.getName().equals(f.getName())) continue;
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+
+            boolean needsDownload = !target.exists() || !AppUpdater.verify(info, target);
+            if (target.exists() && needsDownload) {
+                Log.w(TAG, "App update: existing file failed SHA-256 verification, re-downloading.");
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            }
+            if (!needsDownload) {
+                Log.i(TAG, "App update: reusing verified download " + target.getName());
+            }
+
+            // Hold wake lock during download+install (after cycle lock was released in runLoop)
+            // to avoid Doze interrupting the ~14 MB download. Hard timeout + finally release.
+            if (wakeLock != null) {
+                wakeLock.acquire(10 * 60 * 1000L);
+            }
+            try {
+                File apk = target;
+                if (needsDownload) {
+                    apk = AppUpdater.download(this, info, null);
+                }
+
+                // Call install() even when canInstall() is false: STATUS_PENDING_USER_ACTION
+                // will route the user to the system "Install unknown apps" page via the receiver.
+                if (!AppUpdater.canInstall(this)) {
+                    Log.i(TAG, "App update: install permission not granted yet; requesting via installer flow.");
+                }
+                AppUpdater.install(this, apk);
+                appendEventLog("App update: installer launched for " + versionLabel);
+                Log.i(TAG, "App update: installer launched for " + versionLabel);
+            } finally {
+                releaseWakeLock();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "App update check failed: " + t);
+            try {
+                appendEventLog("App update check failed: " + t);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void updateStatusNotification(String text) {

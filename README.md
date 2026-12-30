@@ -242,3 +242,7 @@ adb install -r dist/AION-Evolution-2.30.apk
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
 The first response takes ~30–60 s while the model loads.
+
+## In-app update
+
+The service checks once per day for a newer release in `dist/latest.json` (GitHub raw). If a newer version is available it downloads the signed APK to app-private storage, verifies the SHA-256 checksum from the manifest, and launches the system installer (PackageInstaller). If "Install unknown apps" is not yet granted, Android opens the system settings page first.
