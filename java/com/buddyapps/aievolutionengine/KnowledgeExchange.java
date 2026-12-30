@@ -124,6 +124,106 @@ public class KnowledgeExchange {
         return written;
     }
 
+    public static String crystalContent(Map<String, Object> record) {
+        String channel = record == null ? "" : safeStr(record.get("source_channel"));
+        String premise = record == null ? "" : safeStr(record.get("premise"));
+        return "[AdaptiveHypothesis:" + channel + "] " + premise;
+    }
+
+    public static JSONObject makeCrystalPacket(String nodeId, long generation, Map<String, Object> record) throws Exception {
+        JSONObject p = new JSONObject();
+        p.put("schema", SCHEMA);
+        p.put("id", UUID.randomUUID().toString());
+        p.put("ts", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date()));
+        p.put("source_node", nodeId);
+        p.put("source_type", "android");
+        p.put("generation", generation);
+        p.put("kind", "crystallized_knowledge");
+        p.put("content", crystalContent(record));
+        p.put("hypothesis_id", record == null ? "" : safeStr(record.get("hypothesis_id")));
+        p.put("crystallized_in_generation", record == null ? 0 : toLong(record.get("crystallized_in_generation")));
+        p.put("source_channel", record == null ? "" : safeStr(record.get("source_channel")));
+        p.put("premise", record == null ? "" : safeStr(record.get("premise")));
+        p.put("predicted_benefit", record == null ? "" : safeStr(record.get("predicted_benefit")));
+        p.put("final_confidence", record == null ? 0.0 : toDouble(record.get("final_confidence")));
+        p.put("evidence_count", record == null ? 0 : toInt(record.get("evidence_count")));
+        JSONObject evidence = new JSONObject();
+        evidence.put("verification", "crystallized_local");
+        evidence.put("source", "android_evolution_engine");
+        p.put("evidence", evidence);
+        String body = p.toString();
+        p.put("hash", sha256(body));
+        return p;
+    }
+
+    public static synchronized int exportCrystals(Context context, int generation, List<Map<String, Object>> records) {
+        if (records == null || records.isEmpty()) {
+            return 0;
+        }
+        File stateFile = new File(context.getFilesDir(), "knowledge_exported_crystals.json");
+        return exportCrystalsToDir(outboxDir(context), stateFile, generation, records);
+    }
+
+    static synchronized int exportCrystalsToDir(File outboxDir, File stateFile, int generation, List<Map<String, Object>> records) {
+        if (records == null || records.isEmpty()) {
+            return 0;
+        }
+        Set<String> exported = loadExported(stateFile);
+        int written = 0;
+        try {
+            if (!outboxDir.exists()) {
+                outboxDir.mkdirs();
+            }
+            for (Map<String, Object> record : records) {
+                if (record == null) continue;
+                String hypId = safeStr(record.get("hypothesis_id"));
+                if (hypId.isEmpty()) continue;
+                String dedupeKey = sha256(("crystal:" + hypId).toLowerCase(Locale.US));
+                if (exported.contains(dedupeKey)) continue;
+                String content = crystalContent(record);
+                if (!isValidRule(content)) continue;
+                JSONObject packet = makeCrystalPacket(NODE_ID, generation, record);
+                String name = generation + "_crystal_" + packet.getString("hash").substring(0, 16) + ".json";
+                File out = new File(outboxDir, name);
+                if (!out.exists()) {
+                    try (OutputStreamWriter writer = new OutputStreamWriter(
+                            new FileOutputStream(out), StandardCharsets.UTF_8)) {
+                        writer.write(packet.toString(2));
+                    }
+                }
+                exported.add(dedupeKey);
+                written++;
+            }
+            if (written > 0) {
+                saveExported(stateFile, exported);
+            }
+        } catch (Exception ignored) {
+            // Never let the knowledge export crash an evolution cycle.
+        }
+        return written;
+    }
+
+    private static String safeStr(Object v) {
+        if (v == null) return "";
+        String s = String.valueOf(v).trim();
+        return "null".equals(s) ? "" : s;
+    }
+
+    private static long toLong(Object v) {
+        if (v instanceof Number) return ((Number) v).longValue();
+        try { return v == null ? 0L : Long.parseLong(String.valueOf(v).trim()); } catch (Exception e) { return 0L; }
+    }
+
+    private static int toInt(Object v) {
+        if (v instanceof Number) return ((Number) v).intValue();
+        try { return v == null ? 0 : Integer.parseInt(String.valueOf(v).trim()); } catch (Exception e) { return 0; }
+    }
+
+    private static double toDouble(Object v) {
+        if (v instanceof Number) return ((Number) v).doubleValue();
+        try { return v == null ? 0.0 : Double.parseDouble(String.valueOf(v).trim()); } catch (Exception e) { return 0.0; }
+    }
+
     private static Set<String> loadExported(File stateFile) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         try {
@@ -179,6 +279,7 @@ public class KnowledgeExchange {
     /** Rules and metadata recovered from exported knowledge packets (e.g. after a reset). */
     public static final class RestoredPackets {
         public final List<String> rules = new ArrayList<>();
+        public final List<Map<String, Object>> crystals = new ArrayList<>();
         public int packetCount;
         public int maxGeneration;
     }
@@ -204,6 +305,22 @@ public class KnowledgeExchange {
                 int gen = p.optInt("generation", 0);
                 if (gen > result.maxGeneration) {
                     result.maxGeneration = gen;
+                }
+                String kind = p.optString("kind", "");
+                boolean isCrystal = "crystallized_knowledge".equals(kind) || p.has("hypothesis_id");
+                if (isCrystal) {
+                    Map<String, Object> record = new HashMap<>();
+                    record.put("hypothesis_id", p.optString("hypothesis_id", ""));
+                    record.put("crystallized_in_generation", p.optInt("crystallized_in_generation", gen));
+                    record.put("source_channel", p.optString("source_channel", ""));
+                    record.put("premise", p.optString("premise", ""));
+                    record.put("predicted_benefit", p.optString("predicted_benefit", ""));
+                    record.put("final_confidence", p.optDouble("final_confidence", 0.0));
+                    record.put("evidence_count", p.optInt("evidence_count", 0));
+                    String hid = safeStr(record.get("hypothesis_id"));
+                    if (!hid.isEmpty()) {
+                        result.crystals.add(record);
+                    }
                 }
                 String content = p.optString("content", "").trim();
                 if (content.length() < 12) {

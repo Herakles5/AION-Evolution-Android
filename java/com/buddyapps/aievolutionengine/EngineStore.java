@@ -110,14 +110,21 @@ public class EngineStore {
     private static int restoreIntoEngine(Context app, KnowledgeExchange.RestoredPackets packets) {
         StringBuilder log = new StringBuilder();
         int added = engine.restoreRulesFromPackets(packets.maxGeneration, packets.rules, log);
-        if (engine.getGeneration() >= packets.maxGeneration) {
+        int crystalsAdded = 0;
+        if (packets.crystals != null && !packets.crystals.isEmpty()) {
+            crystalsAdded = engine.restoreCrystallizedRecords(packets.crystals);
+            if (crystalsAdded > 0) {
+                log.append("[RESTORE] Recovered ").append(crystalsAdded).append(" crystallized knowledge record(s).\n");
+            }
+        }
+        if (engine.getGeneration() >= packets.maxGeneration || crystalsAdded > 0) {
             saveState(app, engine);
             cachedStatus = engine.getStatus();
         }
         if (log.length() > 0) {
             Log.i(TAG, log.toString().trim());
         }
-        return added;
+        return added + crystalsAdded;
     }
 
     public static synchronized void saveIfCurrent(Context context, AionEngine candidate) {
@@ -142,8 +149,14 @@ public class EngineStore {
         Context app = context.getApplicationContext();
         ensureLoaded(app);
         int exported = 0;
+        int exportedCrystals = 0;
         try {
             exported = KnowledgeExchange.exportNewRules(app, engine.getGeneration(), engine.getLearnedRules());
+        } catch (Throwable ignored) {
+            // export is best-effort; backup below still protects the state
+        }
+        try {
+            exportedCrystals = KnowledgeExchange.exportCrystals(app, engine.getGeneration(), engine.getCrystalRecords());
         } catch (Throwable ignored) {
             // export is best-effort; backup below still protects the state
         }
@@ -165,7 +178,10 @@ public class EngineStore {
         saveState(app, fresh);
         engine = fresh;
         cachedStatus = fresh.getStatus();
-        return "Engine reset. Safety backup saved" + (exported > 0 ? ", " + exported + " rule packet(s) exported before clear." : ", no unexported rules pending.");
+        return "Engine reset. Safety backup saved"
+                + ((exported > 0 || exportedCrystals > 0)
+                ? ", " + exported + " rule packet(s) and " + exportedCrystals + " crystal packet(s) exported before clear."
+                : ", no unexported rules pending.");
     }
 
     public static synchronized void reset(Context context) {

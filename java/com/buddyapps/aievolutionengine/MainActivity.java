@@ -624,6 +624,11 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) {
                     }
                     try {
+                        KnowledgeExchange.exportCrystals(MainActivity.this,
+                                currentEngine.getGeneration(), currentEngine.getCrystalRecords());
+                    } catch (Throwable ignored) {
+                    }
+                    try {
                         int pushed = KnowledgeHubPusher.pushPending(MainActivity.this);
                         if (pushed > 0) {
                             result.append('\n').append("GitHub auto-push: ").append(pushed)

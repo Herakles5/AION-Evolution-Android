@@ -324,14 +324,24 @@ public class EvolutionService extends Service {
         boolean modelBacked = cycleLog != null && cycleLog.contains("Insight [model]");
 
         String stamp = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        int exported = 0;
+        int exportedCrystals = 0;
+        boolean exportTried = false;
         try {
-            int exported = KnowledgeExchange.exportNewRules(this, generationAfter, rulesAfter);
-            if (exported > 0) {
-                appendEventLog(stamp + " | Knowledge export: " + exported
-                        + " packet(s) -> " + KnowledgeExchange.HUB_SUBDIR);
-            }
+            exported = KnowledgeExchange.exportNewRules(this, generationAfter, rulesAfter);
+            exportTried = true;
         } catch (Throwable t) {
-            appendEventLog(stamp + " | Knowledge export error: " + t);
+            appendEventLog(stamp + " | Knowledge export error (rules): " + t);
+        }
+        try {
+            exportedCrystals = KnowledgeExchange.exportCrystals(this, generationAfter, engine.getCrystalRecords());
+            exportTried = true;
+        } catch (Throwable t) {
+            appendEventLog(stamp + " | Knowledge export error (crystals): " + t);
+        }
+        if (exportTried && (exported > 0 || exportedCrystals > 0)) {
+            appendEventLog(stamp + " | Knowledge export: " + exported
+                    + " rule packet(s), " + exportedCrystals + " crystal packet(s) -> " + KnowledgeExchange.HUB_SUBDIR);
         }
         try {
             if (KnowledgeHubPusher.isConfigured(this)) {

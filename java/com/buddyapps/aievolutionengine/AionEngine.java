@@ -1481,6 +1481,7 @@ public class AionEngine {
     private static boolean isUnverifiedCapabilityClaim(String text) {
         if (text == null) return false;
         String lower = text.toLowerCase(Locale.ROOT);
+        if (isSovereigntyAutonomyClaim(lower)) return true;
         String[] claims = {
                 "confirming the model's ability", "without requiring explicit user instruction",
                 "successfully captured the hand trace", "hand trace with 100%"
@@ -1494,9 +1495,31 @@ public class AionEngine {
                     || lower.contains("primary objective"));
     }
 
+    /** Detects sovereignty/autonomy self-congratulatory statements (e.g. "confirming the
+     * module's cognitive autonomy") that must never become insights, rules or prompt
+     * memory. Such claims are unverifiable by construction. */
+    private static boolean isSovereigntyAutonomyClaim(String lower) {
+        if (lower == null) return false;
+        String[] patterns = {
+                "confirming the module's autonomy",
+                "confirming the module's cognitive autonomy",
+                "confirming the model's autonomy",
+                "confirming the cognitive autonomy",
+                "autonomy is confirmed",
+                "cognitive autonomy is confirmed",
+                "cognitively autonomous",
+                "sovereign autonomy is confirmed"
+        };
+        for (String p : patterns) {
+            if (lower.contains(p)) return true;
+        }
+        return false;
+    }
+
     private static boolean isPhilosophicalDrift(String text) {
         if (text == null) return false;
         String lower = text.toLowerCase(Locale.ROOT);
+        if (isSovereigntyAutonomyClaim(lower)) return true;
         String[] drift = {
                 "spotlight, not a floodlight", "breath is your anchor", "attention is a finite resource",
                 "meaning of life", "consciousness is", "soul is", "meditation", "mindfulness",
@@ -2153,6 +2176,76 @@ public class AionEngine {
             pruneAndConsolidateRules(log == null ? new StringBuilder() : log);
         }
         return added;
+    }
+
+    /**
+     * Restores crystallized hypothesis records from knowledge packets (deduped by hypothesis_id).
+     * Returns the number of records actually added.
+     */
+    public synchronized int restoreCrystallizedRecords(List<Map<String, Object>> records) {
+        if (records == null || records.isEmpty()) {
+            return 0;
+        }
+        Set<String> known = new HashSet<>();
+        for (Map<String, Object> existing : driftMonitor.hypothesisEngine.crystallized) {
+            if (existing == null) continue;
+            Object id = existing.get("hypothesis_id");
+            if (id != null) {
+                String s = String.valueOf(id).trim();
+                if (!s.isEmpty() && !"null".equals(s)) known.add(s);
+            }
+        }
+        int added = 0;
+        for (Map<String, Object> record : records) {
+            if (record == null) continue;
+            String hypId = record.get("hypothesis_id") == null ? "" : String.valueOf(record.get("hypothesis_id")).trim();
+            if (hypId.isEmpty() || "null".equals(hypId) || known.contains(hypId)) {
+                continue;
+            }
+            Map<String, Object> copy = new HashMap<>();
+            copy.put("hypothesis_id", hypId);
+            copy.put("crystallized_in_generation", toCrystalLong(record.get("crystallized_in_generation")));
+            copy.put("source_channel", safeCrystalStr(record.get("source_channel")));
+            copy.put("premise", safeCrystalStr(record.get("premise")));
+            copy.put("predicted_benefit", safeCrystalStr(record.get("predicted_benefit")));
+            copy.put("final_confidence", toCrystalDouble(record.get("final_confidence")));
+            copy.put("evidence_count", toCrystalInt(record.get("evidence_count")));
+            driftMonitor.hypothesisEngine.crystallized.add(copy);
+            known.add(hypId);
+            added++;
+        }
+        return added;
+    }
+
+    /** Returns a copy of crystallized hypothesis records for knowledge export. */
+    public synchronized List<Map<String, Object>> getCrystalRecords() {
+        List<Map<String, Object>> copy = new ArrayList<>();
+        for (Map<String, Object> record : driftMonitor.hypothesisEngine.crystallized) {
+            if (record == null) continue;
+            copy.add(new HashMap<>(record));
+        }
+        return copy;
+    }
+
+    private static String safeCrystalStr(Object v) {
+        if (v == null) return "";
+        String s = String.valueOf(v).trim();
+        return "null".equals(s) ? "" : s;
+    }
+
+    private static long toCrystalLong(Object v) {
+        if (v instanceof Number) return ((Number) v).longValue();
+        try { return v == null ? 0L : Long.parseLong(String.valueOf(v).trim()); } catch (Exception e) { return 0L; }
+    }
+
+    private static int toCrystalInt(Object v) {
+        if (v instanceof Number) return ((Number) v).intValue();
+        try { return v == null ? 0 : Integer.parseInt(String.valueOf(v).trim()); } catch (Exception e) { return 0; }
+    }
+
+    private static double toCrystalDouble(Object v) {
+        if (v instanceof Number) return ((Number) v).doubleValue();
+        try { return v == null ? 0.0 : Double.parseDouble(String.valueOf(v).trim()); } catch (Exception e) { return 0.0; }
     }
 
     public synchronized int getCrystallizedCount() {

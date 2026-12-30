@@ -248,13 +248,13 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
                 }
             } else {
                 int attempts = 0;
-                for (String candidate : candidates) {
-                    if (attempts >= MAX_ATTEMPTS_PER_CALL) {
-                        break;
-                    }
+                for (int i = 0; i < candidates.size() && attempts < MAX_ATTEMPTS_PER_CALL; i++) {
+                    String candidate = candidates.get(i);
                     int cdLeftSec = getModelCooldownSec(candidate);
                     if (cdLeftSec > 0) {
-                        remoteError = "cooldown on " + candidate + " (" + cdLeftSec + "s)";
+                        if (nextCandidateWithoutCooldown(candidates, i) < 0) {
+                            remoteError = "cooldown on " + candidate + " (" + cdLeftSec + "s)";
+                        }
                         continue;
                     }
                     attempts++;
@@ -290,14 +290,21 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
                             prefs.edit().putString(KEY_AUTH_ERROR, authHint).apply();
                             break; // Key invalid/revoked for every model on this endpoint.
                         }
-                        if (isBalanceError(e.code)) {
+                        boolean balance = isBalanceError(e.code);
+                        boolean throttled = isThrottlingOrServerError(e.status, e.code);
+                        if (balance) {
                             // Balance/budget problem won't vanish in seconds: pause longer.
                             setModelCooldown(candidate, 3600L);
-                        } else if (isThrottlingOrServerError(e.status, e.code)) {
+                        } else if (throttled) {
                             setModelCooldown(candidate, Math.max(5, Math.min(retrySec, 600)));
                         }
-                        remoteError = friendlyRemoteError(e, retrySec);
-                        Log.w(TAG, "DualBox: model " + candidate + " failed (" + remoteError + ")");
+                        String err = friendlyRemoteError(e, retrySec);
+                        Log.w(TAG, "DualBox: model " + candidate + " failed (" + err + ")");
+                        if ((balance || throttled) && nextCandidateWithoutCooldown(candidates, i) >= 0) {
+                            // Switch to next fresh candidate automatically; keep no final remoteError while one exists.
+                            continue;
+                        }
+                        remoteError = err;
                     } catch (Exception e) {
                         remoteError = safeMessage(e);
                         setModelCooldown(candidate, 45L);
@@ -439,6 +446,17 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static int nextCandidateWithoutCooldown(List<String> candidates, int fromIndex) {
+        if (candidates == null) return -1;
+        for (int j = fromIndex + 1; j < candidates.size(); j++) {
+            String c = candidates.get(j);
+            if (getModelCooldownSec(c) <= 0) {
+                return j;
+            }
+        }
+        return -1;
     }
 
     private static int getModelCooldownSec(String model) {
