@@ -86,6 +86,14 @@ public class KnowledgeExchange {
             return 0;
         }
         Set<String> exported = loadExported(stateFile);
+        File semanticStateFile = semanticStateFile(stateFile);
+        List<String> semanticExported = loadSemanticExported(semanticStateFile);
+        boolean firstSemanticRun = !semanticStateFile.isFile();
+        if (firstSemanticRun) {
+            // One-time seed after the v2.33 update: treat rules already present as packets
+            // as semantically exported so near-duplicate copies are not re-exported.
+            seedSemanticFromOutbox(outboxDir, semanticExported, false);
+        }
         int written = 0;
         try {
             if (!outboxDir.exists()) {
@@ -98,6 +106,9 @@ public class KnowledgeExchange {
                 }
                 String ruleHash = sha256(content.toLowerCase(Locale.US));
                 if (exported.contains(ruleHash)) {
+                    continue;
+                }
+                if (InsightDedupe.isDuplicate(content, semanticExported)) {
                     continue;
                 }
                 JSONObject evidence = new JSONObject();
@@ -113,10 +124,14 @@ public class KnowledgeExchange {
                     }
                 }
                 exported.add(ruleHash);
+                semanticExported.add(content);
                 written++;
             }
             if (written > 0) {
                 saveExported(stateFile, exported);
+            }
+            if (written > 0 || firstSemanticRun) {
+                saveSemanticExported(semanticStateFile, semanticExported);
             }
         } catch (Exception ignored) {
             // Never let the knowledge export crash an evolution cycle.
@@ -169,6 +184,13 @@ public class KnowledgeExchange {
             return 0;
         }
         Set<String> exported = loadExported(stateFile);
+        File semanticStateFile = semanticStateFile(stateFile);
+        List<String> semanticPremises = loadSemanticExported(semanticStateFile);
+        boolean firstSemanticRun = !semanticStateFile.isFile();
+        if (firstSemanticRun) {
+            // One-time seed after the v2.33 update from existing crystal packets (premise field).
+            seedSemanticFromOutbox(outboxDir, semanticPremises, true);
+        }
         int written = 0;
         try {
             if (!outboxDir.exists()) {
@@ -182,6 +204,10 @@ public class KnowledgeExchange {
                 if (exported.contains(dedupeKey)) continue;
                 String content = crystalContent(record);
                 if (!isValidRule(content)) continue;
+                String premise = safeStr(record.get("premise"));
+                // Crystals are only deduped against other crystals (premise), never against rules:
+                // the crystal -> [CrystallizedWisdom] rule chain must stay intact.
+                if (!premise.isEmpty() && InsightDedupe.isDuplicate(premise, semanticPremises)) continue;
                 JSONObject packet = makeCrystalPacket(NODE_ID, generation, record);
                 String name = generation + "_crystal_" + packet.getString("hash").substring(0, 16) + ".json";
                 File out = new File(outboxDir, name);
@@ -192,10 +218,16 @@ public class KnowledgeExchange {
                     }
                 }
                 exported.add(dedupeKey);
+                if (!premise.isEmpty()) {
+                    semanticPremises.add(premise);
+                }
                 written++;
             }
             if (written > 0) {
                 saveExported(stateFile, exported);
+            }
+            if (written > 0 || firstSemanticRun) {
+                saveSemanticExported(semanticStateFile, semanticPremises);
             }
         } catch (Exception ignored) {
             // Never let the knowledge export crash an evolution cycle.
@@ -257,6 +289,106 @@ public class KnowledgeExchange {
                 writer.write(arr.toString());
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Semantic dedupe state file next to the exact-hash state file:
+     * knowledge_exported.json -> knowledge_exported_semantic.json,
+     * knowledge_exported_crystals.json -> knowledge_exported_crystals_semantic.json.
+     */
+    private static File semanticStateFile(File stateFile) {
+        String name = stateFile == null ? "knowledge_exported_semantic.json" : stateFile.getName();
+        if (name.endsWith(".json")) {
+            name = name.substring(0, name.length() - ".json".length()) + "_semantic.json";
+        } else {
+            name = name + "_semantic";
+        }
+        File parent = stateFile == null ? null : stateFile.getParentFile();
+        return parent == null ? new File(name) : new File(parent, name);
+    }
+
+    private static List<String> loadSemanticExported(File stateFile) {
+        List<String> result = new ArrayList<>();
+        try {
+            if (stateFile != null && stateFile.isFile()) {
+                JSONArray arr = new JSONArray(readAll(stateFile));
+                for (int i = 0; i < arr.length(); i++) {
+                    String text = arr.optString(i, "");
+                    if (!text.isEmpty()) {
+                        result.add(text);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
+    private static void saveSemanticExported(File stateFile, List<String> texts) {
+        if (stateFile == null) {
+            return;
+        }
+        try {
+            List<String> list = new ArrayList<>(texts);
+            if (list.size() > 2000) {
+                list = new ArrayList<>(list.subList(list.size() - 2000, list.size()));
+            }
+            JSONArray arr = new JSONArray();
+            for (String text : list) {
+                arr.put(text);
+            }
+            File parent = stateFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            try (OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(stateFile), StandardCharsets.UTF_8)) {
+                writer.write(arr.toString());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * One-time seed of the semantic block list from packets already in the outbox.
+     * Rule packets contribute their "content"; crystal packets contribute their "premise".
+     * Never throws: a scan failure just leaves the seed empty.
+     */
+    private static void seedSemanticFromOutbox(File outboxDir, List<String> target, boolean crystals) {
+        try {
+            File[] files = outboxDir == null ? null
+                    : outboxDir.listFiles((d, name) -> name.endsWith(".json"));
+            if (files == null) {
+                return;
+            }
+            for (File f : files) {
+                try {
+                    JSONObject p = new JSONObject(readAll(f));
+                    String kind = p.optString("kind", "");
+                    if (crystals) {
+                        if (!"crystallized_knowledge".equals(kind)) {
+                            continue;
+                        }
+                        String premise = p.optString("premise", "").trim();
+                        if (!premise.isEmpty()) {
+                            target.add(premise);
+                        }
+                    } else {
+                        if (!"verified_rule".equals(kind)) {
+                            continue;
+                        }
+                        String content = p.optString("content", "").trim();
+                        if (!content.isEmpty()) {
+                            target.add(content);
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Skip an unreadable packet and continue the seed scan.
+                }
+            }
+        } catch (Exception ignored) {
+            // Seed scan is best-effort only.
         }
     }
 

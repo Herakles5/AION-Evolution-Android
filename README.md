@@ -206,6 +206,7 @@ dist/AION-Evolution-2.29.apk Prebuilt, signed APK (versionCode 40, versionName 2
 dist/AION-Evolution-2.30.apk Prebuilt, signed APK (versionCode 41, versionName 2.30)
 dist/AION-Evolution-2.31.apk Prebuilt, signed APK (versionCode 42, versionName 2.31)
 dist/AION-Evolution-2.32.apk Prebuilt, signed APK (versionCode 43, versionName 2.32)
+dist/AION-Evolution-2.33.apk Prebuilt, signed APK (versionCode 44, versionName 2.33)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -239,7 +240,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.32.apk
+adb install -r dist/AION-Evolution-2.33.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
@@ -248,6 +249,10 @@ The first response takes ~30–60 s while the model loads.
 ## In-app update
 
 The service checks once per day for a newer release in `dist/latest.json` (GitHub raw). If a newer version is available it downloads the signed APK to app-private storage, verifies the SHA-256 checksum from the manifest, and launches the system installer (PackageInstaller). If "Install unknown apps" is not yet granted, Android opens the system settings page first.
+
+## Wiederholungsfilter (v2.33)
+
+`InsightDedupe` removes semantic repeats instead of relying on exact string equality. It normalizes leading markers (`[AdaptiveHypothesis:...]`, `[CrystallizedWisdom]`, …), `Gen N:` prefixes, Markdown emphasis/backticks and numbering, then compares token sets: duplicate when token Jaccard similarity is ≥ 0.45, or token containment is ≥ 0.68 with at least 4 shared tokens, or the 4-gram cosine is ≥ 0.64. The filter applies to newly detected rules in cycle notifications, insight→hypothesis promotion, crystallization, packet restore, and once at load time for already stored rules/crystals (`dedupeStoredKnowledge`). Notifications and knowledge exports count only genuine novelties; archived rules are never revived. The knowledge exporter additionally keeps a semantic block list (`knowledge_exported_semantic.json` / `knowledge_exported_crystals_semantic.json`, seeded once from existing outbox packets), so near-duplicate rules and crystal premises are not exported again.
 
 ## Ethical boundary gate (v2.32)
 

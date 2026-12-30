@@ -54,6 +54,7 @@ public class EngineStore {
         AionEngine loaded = loadState(app);
         if (loaded != null) {
             engine = loaded;
+            engine.dedupeStoredKnowledge();
             cachedStatus = engine.getStatus();
             Log.i(TAG, "Loaded saved state (Gen " + engine.getGeneration() + ")");
         } else {

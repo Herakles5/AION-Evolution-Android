@@ -1,5 +1,7 @@
 package com.buddyapps.aievolutionengine;
 
+import android.util.Log;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -542,6 +544,11 @@ public class AionEngine {
         }
 
         public List<ProbeUpdate> probeAndUpdateHypotheses(int currentGen, double groundingScore) {
+            return probeAndUpdateHypotheses(currentGen, groundingScore, null);
+        }
+
+        public List<ProbeUpdate> probeAndUpdateHypotheses(int currentGen, double groundingScore,
+                                                          List<String> existingRules) {
             List<ProbeUpdate> results = new ArrayList<>();
             for (EvolutionaryHypothesis hypothesis : pool.values()) {
                 if (!"PROBING".equals(hypothesis.status) && !"FORMULATED".equals(hypothesis.status)) {
@@ -568,7 +575,7 @@ public class AionEngine {
 
                 if (hypothesis.confidence >= 0.75) {
                     hypothesis.status = "ASSIMILATED";
-                    crystallizeHypothesis(hypothesis, currentGen);
+                    crystallizeHypothesis(hypothesis, currentGen, existingRules);
                     ProbeUpdate update = new ProbeUpdate();
                     update.id = hypothesis.hypothesisId;
                     update.event = "VALIDATED";
@@ -586,7 +593,21 @@ public class AionEngine {
             return results;
         }
 
-        private void crystallizeHypothesis(EvolutionaryHypothesis hypothesis, int currentGen) {
+        private void crystallizeHypothesis(EvolutionaryHypothesis hypothesis, int currentGen,
+                                           List<String> existingRules) {
+            String premise = hypothesis.premise == null ? "" : hypothesis.premise;
+            for (Map<String, Object> existing : crystallized) {
+                if (existing == null) {
+                    continue;
+                }
+                Object p = existing.get("premise");
+                if (p != null && InsightDedupe.isDuplicate(premise, String.valueOf(p))) {
+                    return; // semantic duplicate crystal; hypothesis is still ASSIMILATED
+                }
+            }
+            if (existingRules != null && InsightDedupe.isDuplicate(premise, existingRules)) {
+                return; // content already present in learnedRules; hypothesis is still ASSIMILATED
+            }
             Map<String, Object> record = new HashMap<>();
             record.put("hypothesis_id", hypothesis.hypothesisId);
             record.put("crystallized_in_generation", currentGen);
@@ -1594,10 +1615,20 @@ public class AionEngine {
     private void promoteInsightToHypothesis(String insight, int utilityScore) {
         if (insight == null || insight.trim().isEmpty()) return;
         String premise = compactText(insight, 280);
+        if (InsightDedupe.isDuplicate(premise, learnedRules)) {
+            return; // already covered by a learned rule
+        }
+        for (Map<String, Object> record : driftMonitor.hypothesisEngine.crystallized) {
+            if (record == null) continue;
+            Object p = record.get("premise");
+            if (p != null && InsightDedupe.isDuplicate(premise, String.valueOf(p))) {
+                return; // already crystallized
+            }
+        }
         for (AdaptiveHypothesisEngine.EvolutionaryHypothesis h : driftMonitor.hypothesisEngine.pool.values()) {
             if (h == null || h.premise == null) continue;
-            if (h.premise.equalsIgnoreCase(premise) && !"FALSIFIED_ARCHIVED".equals(h.status)) {
-                return; // already being considered
+            if (InsightDedupe.isDuplicate(premise, h.premise)) {
+                return; // already being considered (or semantically equivalent)
             }
         }
         AdaptiveHypothesisEngine.EvolutionaryHypothesis h = new AdaptiveHypothesisEngine.EvolutionaryHypothesis();
@@ -1847,7 +1878,7 @@ public class AionEngine {
         }
 
         List<AdaptiveHypothesisEngine.ProbeUpdate> updates =
-                driftMonitor.hypothesisEngine.probeAndUpdateHypotheses(gen, groundingScore);
+                driftMonitor.hypothesisEngine.probeAndUpdateHypotheses(gen, groundingScore, learnedRules);
         int validatedCount = 0;
         for (AdaptiveHypothesisEngine.ProbeUpdate update : updates) {
             if ("VALIDATED".equals(update.event)) {
@@ -1855,8 +1886,7 @@ public class AionEngine {
                     continue;
                 }
                 String rule = "[CrystallizedWisdom] " + update.premise;
-                if (!isSemanticallyRedundant(rule, learnedRules, 0.78)) {
-                    learnedRules.add(rule);
+                if (appendUniqueRule(rule)) {
                     validatedCount++;
                     log.append("[ORGANISM REDEFINED] Wisdom assimilated: ").append(truncate(update.premise, 70)).append('\n');
                 }
@@ -1947,7 +1977,8 @@ public class AionEngine {
     }
 
     private boolean appendUniqueRule(String rule) {
-        if (!isSemanticallyRedundant(rule, learnedRules, 0.78)) {
+        if (!isSemanticallyRedundant(rule, learnedRules, 0.78)
+                && !isSemanticallyRedundant(rule, archivedRules, 0.78)) {
             learnedRules.add(rule);
             return true;
         }
@@ -1955,29 +1986,7 @@ public class AionEngine {
     }
 
     private boolean isSemanticallyRedundant(String candidate, List<String> existingRules, double threshold) {
-        String candidateClean = candidate.trim().toLowerCase(Locale.ROOT);
-        Set<String> candidateTokens = tokens(candidateClean);
-        if (candidateTokens.isEmpty()) {
-            return false;
-        }
-        for (String rule : existingRules) {
-            String ruleClean = rule.trim().toLowerCase(Locale.ROOT);
-            if (candidateClean.equals(ruleClean)) {
-                return true;
-            }
-            Set<String> ruleTokens = tokens(ruleClean);
-            if (ruleTokens.isEmpty()) {
-                continue;
-            }
-            Set<String> intersection = new HashSet<>(candidateTokens);
-            intersection.retainAll(ruleTokens);
-            Set<String> union = new HashSet<>(candidateTokens);
-            union.addAll(ruleTokens);
-            if (!union.isEmpty() && (double) intersection.size() / union.size() >= threshold) {
-                return true;
-            }
-        }
-        return false;
+        return InsightDedupe.isDuplicate(candidate, existingRules);
     }
 
     private static Set<String> tokens(String clean) {
@@ -2002,26 +2011,26 @@ public class AionEngine {
     }
 
     private void pruneAndConsolidateRules(StringBuilder log) {
-        if (learnedRules.size() < 4) {
-            return;
-        }
+        List<String> sovereignRules = new ArrayList<>();
         List<String> activeRules = new ArrayList<>();
         int pruned = 0;
 
         for (String rule : new ArrayList<>(learnedRules)) {
+            if (rule == null) {
+                continue;
+            }
             String clean = rule.trim();
             if (clean.startsWith("Axiom ") || clean.startsWith("Sovereign Mentorship") || clean.startsWith("Mentoren-Souveraenitaet")) {
-                if (!activeRules.contains(clean)) {
-                    if (clean.startsWith("Axiom 0") || clean.startsWith("Sovereign Mentorship") || clean.startsWith("Mentoren-Souveraenitaet")) {
-                        activeRules.add(0, clean);
-                    } else {
-                        activeRules.add(clean);
-                    }
+                // Axiom-0 / Sovereign rules stay first and untouched (never semantically pruned).
+                if (!sovereignRules.contains(clean)) {
+                    sovereignRules.add(clean);
                 }
                 continue;
             }
             if (clean.startsWith("Optimiertes Muster") || clean.startsWith("Optimized pattern") || clean.startsWith("[Mesh:")) {
-                archivedRules.add(clean);
+                if (!archivedRules.contains(clean)) {
+                    archivedRules.add(clean);
+                }
                 pruned++;
                 continue;
             }
@@ -2033,8 +2042,10 @@ public class AionEngine {
                 pruned++;
                 continue;
             }
-            if (isSemanticallyRedundant(clean, activeRules, 0.78)) {
-                archivedRules.add(clean);
+            if (InsightDedupe.isDuplicate(clean, activeRules)) {
+                if (!archivedRules.contains(clean)) {
+                    archivedRules.add(clean);
+                }
                 pruned++;
             } else {
                 activeRules.add(clean);
@@ -2063,13 +2074,12 @@ public class AionEngine {
         List<String> hygieneKept = RuleHygiene.prune(
                 new ArrayList<>(latestBySignature.values()), MAX_RULES_PER_DOMAIN);
         List<String> finalRules = new ArrayList<>();
-        for (String rule : activeRules) {
-            String clean = rule.trim();
-            if (clean.startsWith("Axiom 0") || clean.startsWith("Axiom ")
-                    || clean.startsWith("Sovereign Mentorship") || clean.startsWith("Mentoren-Souveraenitaet")) {
-                if (!finalRules.contains(clean)) {
-                    finalRules.add(clean);
-                }
+        if (sovereignRules.contains(GroundTruthAnchor.AXIOM_0_CANONICAL)) {
+            finalRules.add(GroundTruthAnchor.AXIOM_0_CANONICAL);
+        }
+        for (String rule : sovereignRules) {
+            if (!finalRules.contains(rule)) {
+                finalRules.add(rule);
             }
         }
         for (String rule : hygieneKept) {
@@ -2179,7 +2189,53 @@ public class AionEngine {
     }
 
     /**
-     * Restores crystallized hypothesis records from knowledge packets (deduped by hypothesis_id).
+     * One-time semantic deduplication of stored knowledge (v2.33 Wiederholungsfilter):
+     * (a) prunes and consolidates learned rules with InsightDedupe (Axiom-0/Sovereign
+     * rules stay first and untouched), (b) deduplicates crystallized records keeping
+     * the first record per semantic group. Returns the number of removed entries.
+     */
+    public synchronized int dedupeStoredKnowledge() {
+        int beforeRules = learnedRules.size();
+        StringBuilder log = new StringBuilder();
+        pruneAndConsolidateRules(log);
+        int removedRules = beforeRules - learnedRules.size();
+
+        List<Map<String, Object>> crystals = driftMonitor.hypothesisEngine.crystallized;
+        List<String> keptPremises = new ArrayList<>();
+        List<Map<String, Object>> keptCrystals = new ArrayList<>();
+        int removedCrystals = 0;
+        for (Map<String, Object> record : crystals) {
+            if (record == null) {
+                removedCrystals++;
+                continue;
+            }
+            Object p = record.get("premise");
+            String premise = p == null ? "" : String.valueOf(p);
+            if (InsightDedupe.isDuplicate(premise, keptPremises)) {
+                removedCrystals++;
+                continue;
+            }
+            keptPremises.add(premise);
+            keptCrystals.add(record);
+        }
+        if (removedCrystals > 0) {
+            crystals.clear();
+            crystals.addAll(keptCrystals);
+        }
+        int totalRemoved = removedRules + removedCrystals;
+        if (totalRemoved > 0) {
+            log.append("[DEDUPE] Removed ").append(removedCrystals)
+                    .append(" duplicate crystals and ").append(removedRules)
+                    .append(" redundant rules (active rules: ").append(learnedRules.size())
+                    .append(", crystals: ").append(crystals.size()).append(").");
+            Log.i("AionEvolution", log.toString().replace('\n', ' '));
+        }
+        return totalRemoved;
+    }
+
+    /**
+     * Restores crystallized hypothesis records from knowledge packets (deduped by hypothesis_id
+     * and semantic similarity against existing crystals and rules).
      * Returns the number of records actually added.
      */
     public synchronized int restoreCrystallizedRecords(List<Map<String, Object>> records) {
@@ -2187,12 +2243,17 @@ public class AionEngine {
             return 0;
         }
         Set<String> known = new HashSet<>();
+        List<String> existingPremises = new ArrayList<>();
         for (Map<String, Object> existing : driftMonitor.hypothesisEngine.crystallized) {
             if (existing == null) continue;
             Object id = existing.get("hypothesis_id");
             if (id != null) {
                 String s = String.valueOf(id).trim();
                 if (!s.isEmpty() && !"null".equals(s)) known.add(s);
+            }
+            Object p = existing.get("premise");
+            if (p != null) {
+                existingPremises.add(String.valueOf(p));
             }
         }
         int added = 0;
@@ -2202,15 +2263,21 @@ public class AionEngine {
             if (hypId.isEmpty() || "null".equals(hypId) || known.contains(hypId)) {
                 continue;
             }
+            String premise = safeCrystalStr(record.get("premise"));
+            if (InsightDedupe.isDuplicate(premise, existingPremises)
+                    || InsightDedupe.isDuplicate(premise, learnedRules)) {
+                continue;
+            }
             Map<String, Object> copy = new HashMap<>();
             copy.put("hypothesis_id", hypId);
             copy.put("crystallized_in_generation", toCrystalLong(record.get("crystallized_in_generation")));
             copy.put("source_channel", safeCrystalStr(record.get("source_channel")));
-            copy.put("premise", safeCrystalStr(record.get("premise")));
+            copy.put("premise", premise);
             copy.put("predicted_benefit", safeCrystalStr(record.get("predicted_benefit")));
             copy.put("final_confidence", toCrystalDouble(record.get("final_confidence")));
             copy.put("evidence_count", toCrystalInt(record.get("evidence_count")));
             driftMonitor.hypothesisEngine.crystallized.add(copy);
+            existingPremises.add(premise);
             known.add(hypId);
             added++;
         }

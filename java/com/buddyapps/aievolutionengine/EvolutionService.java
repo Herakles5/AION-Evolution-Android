@@ -320,12 +320,15 @@ public class EvolutionService extends Service {
         EngineStore.saveIfCurrent(this, engine);
 
         List<String> rulesAfter = engine.getLearnedRules();
-        List<String> newRules = new ArrayList<>();
+        List<String> detectedNewRules = new ArrayList<>();
         for (String rule : rulesAfter) {
-            if (!rulesBefore.contains(rule)) {
-                newRules.add(rule);
+            // Semantic repeat filter: a reworded copy of an existing rule is not "new".
+            if (!InsightDedupe.isDuplicate(rule, rulesBefore)) {
+                detectedNewRules.add(rule);
             }
         }
+        // Greedy dedupe within this cycle so a notification never lists two near-identical rules.
+        List<String> newRules = InsightDedupe.unique(detectedNewRules);
         int generationAfter = engine.getGeneration();
         int crystallizedAfter = engine.getCrystallizedCount();
         int crystallizedDelta = crystallizedAfter - crystallizedBefore;
