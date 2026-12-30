@@ -141,6 +141,26 @@ Package: `com.buddyapps.aievolutionengine` · minSdk 26 · targetSdk 36.
   with `-c 1024` (shared KV pool for the auto-detected parallel slots) so AION's
   cycles and companion requests fit side by side. This makes the on-device Qwen
   path reliable even when free online fallbacks are rate-limited.
+- Insight promotion & drift guard (v2.26): repeated or concrete model insights
+  are promoted into hypothesis candidates (`RECENT_INSIGHT_PROMOTION`) for
+  audit before crystallization instead of being lost from the short recent
+  window; philosophical/metaphorical drift is filtered out.
+- Account login, model installer & rate-limit handling (v2.27): two phones on
+  the same Wi-Fi no longer collide on the keyless Pollinations 45 s/IP free
+  limit. The app offers a one-tap Pollinations device authorization login
+  (`PollinationsLogin`, RFC 8628 via `enter.pollinations.ai`, user approves in
+  their own browser; secret `sk_` key stored only in private SharedPreferences)
+  that calls `https://gen.pollinations.ai/v1/chat/completions` with model
+  `auto` (free text models first, low-cost Quest-credit models as backup, per-model
+  cooldowns honouring `Retry-After`). Anonymous classic mode now persists
+  `Retry-After`/`FREE_LIMIT` cooldowns and uses local Qwen during cooldown when
+  installed. Only `https://` endpoints (plus loopback `http://127.0.0.1`) are
+  accepted so keys never travel over cleartext. New `ModelInstaller` + UI
+  buttons import `Qwen3.5-2B-Q4_0.gguf` via the system file picker (e.g. from an
+  SD card copied from another phone) or download it from Hugging Face with
+  progress and free-space checks, verified via `.part` + atomic rename and GGUF
+  header check; `LocalServer` reloads when the model file changes. Also adds
+  manual URL/model/key fields and a "Test AI connection now" button.
 - All UI text, logs and notifications in English.
 
 ## Layout
@@ -164,6 +184,8 @@ java/com/buddyapps/aievolutionengine/
   EpisodicMemory.java        Episodic memory (aion-episodes.json)
   RuleHygiene.java           Rule dedupe and per-domain cap
   EngineGateService.java     Exported Messenger gate so companion apps can start/keep the local engine (v2.21)
+  PollinationsLogin.java     RFC 8628 device login for a free Pollinations account key (v2.27)
+  ModelInstaller.java        GGUF import via SAF file picker or Hugging Face download (v2.27)
 engine/                      Embedded llama.cpp server + libs (arm64-v8a)
 dist/AION-Evolution-2.20.apk Prebuilt, signed APK (versionCode 31, versionName 2.20)
 dist/AION-Evolution-2.21.apk Prebuilt, signed APK (versionCode 32, versionName 2.21)
@@ -171,17 +193,23 @@ dist/AION-Evolution-2.22.apk Prebuilt, signed APK (versionCode 33, versionName 2
 dist/AION-Evolution-2.23.apk Prebuilt, signed APK (versionCode 34, versionName 2.23)
 dist/AION-Evolution-2.24.apk Prebuilt, signed APK (versionCode 35, versionName 2.24)
 dist/AION-Evolution-2.25.apk Prebuilt, signed APK (versionCode 36, versionName 2.25)
+dist/AION-Evolution-2.27.apk Prebuilt, signed APK (versionCode 38, versionName 2.27)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
 
 ## Model
 
-The GGUF model is **not** included. Place it at:
+The GGUF model is **not** included in the APK (~1.2 GB). Since v2.27 you can
+import it in the app via **"Import GGUF model from file / SD card"** (or download
+it via **"Download local model via Wi-Fi"**). Manually it belongs at:
 
 ```
-Android/data/com.buddyapps/aievolutionengine/files/Qwen3.5-2B-Q4_0.gguf
+Android/data/com.buddyapps.aievolutionengine/files/Qwen3.5-2B-Q4_0.gguf
 ```
+
+Source URL for manual download:
+`https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_0.gguf`
 
 ## Building
 
@@ -199,7 +227,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.25.apk
+adb install -r dist/AION-Evolution-2.27.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".

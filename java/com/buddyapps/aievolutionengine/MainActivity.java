@@ -29,6 +29,7 @@ import java.util.List;
 
 public class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 41;
+    private static final int REQUEST_IMPORT_GGUF = 42;
 
     private AionEngine engine;
     private EditText taskInput;
@@ -42,6 +43,19 @@ public class MainActivity extends Activity {
     private EditText githubRepoInput;
     private EditText githubBranchInput;
     private TextView logView;
+    private TextView localModelView;
+    private TextView loginStatusView;
+    private EditText remoteUrlInput;
+    private EditText remoteModelInput;
+    private EditText remoteKeyInput;
+    private Button modelImportButton;
+    private Button modelDownloadButton;
+    private Button aiConnectButton;
+    private static final Object MODEL_JOB_LOCK = new Object();
+    private static final Object LOGIN_LOCK = new Object();
+    private static volatile boolean modelJobRunning = false;
+    private static volatile String modelProgressText = "";
+    private static volatile int loginGeneration = 0;
     private LiveMonitorView liveMonitorView;
     private Button earthquakeButton;
     private int cycleCounter = 0;
@@ -53,6 +67,9 @@ public class MainActivity extends Activity {
             refreshAutonomousStatus();
             if (aiBackendView != null) {
                 aiBackendView.setText(DualBoxProvider.describeCurrent(MainActivity.this));
+            }
+            if (localModelView != null) {
+                refreshLocalModelView();
             }
             if (githubStatusView != null) {
                 githubStatusView.setText(KnowledgeHubPusher.describeStatus(MainActivity.this));
@@ -85,7 +102,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Dual-boxing AI: while online, AION Evolution first uses a free remote AI agent model (OpenAI-compatible; default Pollinations, configurable via SharedPreferences aion_remote_ai) for planning, insights and evaluation. If the remote model is offline, slow or fails, it automatically falls back to the bundled local Qwen engine on 127.0.0.1. Only model-backed rules and crystallized insights are saved and reported as notifications.");
+        note.setText("Dual-boxing AI: AION uses online AI first and falls back automatically to the local Qwen engine on this phone. For reliable online AI without the shared 45-second-per-network free limit, tap 'Connect Pollinations' below (free account, own API key per phone). For offline/local AI, import Qwen3.5-2B-Q4_0.gguf from SD card or download it once.");
         note.setTextSize(16);
         content.addView(note);
 
@@ -134,6 +151,100 @@ public class MainActivity extends Activity {
         aiBackendView.setTextColor(0xFFE6EDF3);
         aiBackendView.setText(DualBoxProvider.describeCurrent(this));
         content.addView(aiBackendView);
+
+        TextView aiSetupTitle = new TextView(this);
+        aiSetupTitle.setText("AI connection & local model setup");
+        aiSetupTitle.setTextSize(18);
+        aiSetupTitle.setPadding(0, 24, 0, 8);
+        content.addView(aiSetupTitle);
+
+        aiConnectButton = new Button(this);
+        aiConnectButton.setText("Connect Pollinations (free account, recommended)");
+        aiConnectButton.setOnClickListener(v -> startPollinationsLogin());
+        content.addView(aiConnectButton);
+
+        Button disconnectPollinationsButton = new Button(this);
+        disconnectPollinationsButton.setText("Disconnect online key (keyless / local Qwen)");
+        disconnectPollinationsButton.setOnClickListener(v -> {
+            synchronized (LOGIN_LOCK) {
+                loginGeneration++;
+                DualBoxProvider.clearSavedKey(this);
+            }
+            refreshRemoteInputs();
+            if (loginStatusView != null) {
+                loginStatusView.setText("");
+            }
+            if (aiConnectButton != null) {
+                aiConnectButton.setEnabled(true);
+            }
+            aiBackendView.setText(DualBoxProvider.describeCurrent(this));
+            appendLog("Online API key removed. Using keyless classic endpoint and/or local Qwen.");
+            Toast.makeText(this, "Online key removed", Toast.LENGTH_SHORT).show();
+        });
+        content.addView(disconnectPollinationsButton);
+
+        loginStatusView = new TextView(this);
+        loginStatusView.setTextSize(14);
+        loginStatusView.setPadding(0, 4, 0, 12);
+        content.addView(loginStatusView);
+
+        localModelView = new TextView(this);
+        localModelView.setTextSize(15);
+        localModelView.setPadding(0, 8, 0, 4);
+        content.addView(localModelView);
+
+        modelImportButton = new Button(this);
+        modelImportButton.setText("Import GGUF model from file / SD card");
+        modelImportButton.setOnClickListener(v -> pickModelFile());
+        modelImportButton.setEnabled(!modelJobRunning);
+        actionButtons.add(modelImportButton);
+        content.addView(modelImportButton);
+
+        modelDownloadButton = new Button(this);
+        modelDownloadButton.setText("Download local model via Wi-Fi (~1.2 GB)");
+        modelDownloadButton.setOnClickListener(v -> downloadLocalModel());
+        modelDownloadButton.setEnabled(!modelJobRunning);
+        actionButtons.add(modelDownloadButton);
+        content.addView(modelDownloadButton);
+
+        TextView remoteLabel = new TextView(this);
+        remoteLabel.setText("Online endpoint (advanced):");
+        remoteLabel.setTextSize(14);
+        remoteLabel.setPadding(0, 16, 0, 0);
+        content.addView(remoteLabel);
+
+        remoteUrlInput = new EditText(this);
+        remoteUrlInput.setHint("Remote URL (e.g. https://text.pollinations.ai/openai)");
+        remoteUrlInput.setSingleLine(true);
+        remoteUrlInput.setTextSize(13);
+        content.addView(remoteUrlInput);
+
+        remoteModelInput = new EditText(this);
+        remoteModelInput.setHint("Model (openai, auto, or model ID)");
+        remoteModelInput.setSingleLine(true);
+        remoteModelInput.setTextSize(13);
+        content.addView(remoteModelInput);
+
+        remoteKeyInput = new EditText(this);
+        remoteKeyInput.setHint("API key (sk_... for Pollinations account; empty = keyless)");
+        remoteKeyInput.setSingleLine(true);
+        remoteKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        remoteKeyInput.setTextSize(13);
+        content.addView(remoteKeyInput);
+
+        Button saveRemoteButton = new Button(this);
+        saveRemoteButton.setText("Save online settings");
+        saveRemoteButton.setOnClickListener(v -> saveRemoteSettings());
+        content.addView(saveRemoteButton);
+
+        Button testAiButton = new Button(this);
+        testAiButton.setText("Test AI connection now (online + local fallback)");
+        testAiButton.setOnClickListener(v -> testAiConnection());
+        actionButtons.add(testAiButton);
+        content.addView(testAiButton);
+
+        refreshRemoteInputs();
+        refreshLocalModelView();
 
         liveMonitorView = new LiveMonitorView(this);
         content.addView(liveMonitorView);
@@ -255,11 +366,11 @@ public class MainActivity extends Activity {
         resetButton.setOnClickListener(v -> {
             cycleCounter++;
             setActionsEnabled(true);
-            EngineStore.reset(MainActivity.this);
+            String msg = EngineStore.safeReset(MainActivity.this);
             engine = EngineStore.get(MainActivity.this);
             updateStatus();
             refreshAutonomousStatus();
-            logView.setText("Engine reset.");
+            logView.setText(msg);
         });
         actionButtons.add(resetButton);
         content.addView(resetButton);
@@ -299,6 +410,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         engine = EngineStore.get(this);
+        if (modelJobRunning) {
+            if (modelImportButton != null) modelImportButton.setEnabled(false);
+            if (modelDownloadButton != null) modelDownloadButton.setEnabled(false);
+        }
         if (EvolutionService.isAutonomousEnabled(this) && !EvolutionService.isRunning()) {
             startEvolutionService();
         }
@@ -440,6 +555,10 @@ public class MainActivity extends Activity {
     }
 
     private void startCycle() {
+        if (modelJobRunning) {
+            appendLog("Model import/download is still running – please wait until it finishes.");
+            return;
+        }
         final AionEngine currentEngine = EngineStore.get(this);
         if (currentEngine.isCycleRunning()) {
             appendLog("An evolution cycle is already running. Please wait until it finishes.");
@@ -526,6 +645,345 @@ public class MainActivity extends Activity {
     private String serverUrl() {
         String url = serverInput.getText().toString().trim();
         return url.isEmpty() ? "http://127.0.0.1:8080" : url;
+    }
+
+    private void refreshLocalModelView() {
+        if (localModelView == null) {
+            return;
+        }
+        if (!modelProgressText.isEmpty()) {
+            localModelView.setText(modelProgressText);
+            return;
+        }
+        String problem = ModelInstaller.checkInstalled(this);
+        if (problem == null) {
+            java.io.File f = LocalServer.modelFile(this);
+            localModelView.setText("Local model: ready (" + LocalServer.MODEL_NAME
+                    + ", " + (f.length() / (1024 * 1024)) + " MB)");
+        } else {
+            localModelView.setText("Local model: " + problem
+                    + "\n→ Import Qwen3.5-2B-Q4_0.gguf from SD card or download below.");
+        }
+    }
+
+    private void refreshRemoteInputs() {
+        SharedPreferences prefs = getSharedPreferences(DualBoxProvider.PREFS, MODE_PRIVATE);
+        if (remoteUrlInput != null) {
+            String url = prefs.getString(DualBoxProvider.KEY_URL, DualBoxProvider.DEFAULT_URL);
+            remoteUrlInput.setText(url == null || url.isEmpty() ? DualBoxProvider.DEFAULT_URL : url);
+        }
+        if (remoteModelInput != null) {
+            String model = prefs.getString(DualBoxProvider.KEY_MODEL, DualBoxProvider.DEFAULT_MODEL);
+            remoteModelInput.setText(model == null || model.isEmpty() ? DualBoxProvider.DEFAULT_MODEL : model);
+        }
+        if (remoteKeyInput != null) {
+            String key = prefs.getString(DualBoxProvider.KEY_API_KEY, "");
+            remoteKeyInput.setText(key == null ? "" : key);
+        }
+    }
+
+    private void saveRemoteSettings() {
+        String url = remoteUrlInput.getText().toString().trim();
+        String model = remoteModelInput.getText().toString().trim();
+        String key = remoteKeyInput.getText().toString().trim();
+        if (url.isEmpty()) {
+            url = key.isEmpty() ? DualBoxProvider.DEFAULT_URL : DualBoxProvider.GEN_URL;
+        }
+        if (!DualBoxProvider.isAllowedEndpointUrl(url)) {
+            appendLog("URL rejected: only https:// endpoints (or http://127.0.0.1 for local) are allowed. Nothing saved.");
+            Toast.makeText(this, "Please use an https:// URL", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (model.isEmpty()) {
+            model = url.contains("gen.pollinations.ai") && !key.isEmpty()
+                    ? DualBoxProvider.AUTO_MODEL : DualBoxProvider.DEFAULT_MODEL;
+        }
+        getSharedPreferences(DualBoxProvider.PREFS, MODE_PRIVATE).edit()
+                .putString(DualBoxProvider.KEY_URL, url)
+                .putString(DualBoxProvider.KEY_MODEL, model)
+                .putString(DualBoxProvider.KEY_API_KEY, key)
+                .putBoolean(DualBoxProvider.KEY_ENABLED, true)
+                .putString(DualBoxProvider.KEY_AUTH_ERROR, "")
+                .apply();
+        DualBoxProvider.clearCooldowns(this);
+        refreshRemoteInputs();
+        aiBackendView.setText(DualBoxProvider.describeCurrent(this));
+        appendLog("Online AI settings saved: model=" + model + ", endpoint=" + url
+                + (key.isEmpty() ? " (keyless)" : " (with API key)"));
+        Toast.makeText(this, "Online settings saved", Toast.LENGTH_SHORT).show();
+    }
+
+    private void pickModelFile() {
+        if (modelJobRunning) {
+            Toast.makeText(this, "Model import/download already running", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQUEST_IMPORT_GGUF);
+        } catch (Exception e) {
+            appendLog("Could not open file picker: " + e.getMessage());
+            Toast.makeText(this, "File picker unavailable: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_IMPORT_GGUF) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                final Uri uri = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+                startModelJob(true, uri);
+            } else {
+                appendLog("Model import cancelled.");
+            }
+        }
+    }
+
+    private void downloadLocalModel() {
+        startModelJob(false, null);
+    }
+
+    private void startModelJob(final boolean isImport, final Uri uri) {
+        synchronized (MODEL_JOB_LOCK) {
+            if (modelJobRunning) {
+                Toast.makeText(this, "Model import/download already running", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (EngineStore.get(this).isCycleRunning()) {
+                Toast.makeText(this, "An evolution cycle is running. Please wait until it finishes.",
+                        Toast.LENGTH_LONG).show();
+                appendLog("Model import/download postponed: an evolution cycle is currently running.");
+                return;
+            }
+            modelJobRunning = true;
+        }
+        modelProgressText = isImport ? "Importing model… 0 MB" : "Starting model download…";
+        if (modelImportButton != null) modelImportButton.setEnabled(false);
+        if (modelDownloadButton != null) modelDownloadButton.setEnabled(false);
+        final long startMs = System.currentTimeMillis();
+        new Thread(() -> {
+            ModelInstaller.Progress progress = new ModelInstaller.Progress() {
+                @Override
+                public void onProgress(long doneBytes, long totalBytes) {
+                    long doneMb = doneBytes / (1024 * 1024);
+                    long totalMb = totalBytes / (1024 * 1024);
+                    int pct = totalBytes > 0 ? (int) Math.min(100, (doneBytes * 100L) / totalBytes) : 0;
+                    String label = isImport ? "Importing" : "Downloading";
+                    modelProgressText = label + " local model… " + doneMb + " / " + totalMb
+                            + " MB (" + pct + "%)";
+                }
+
+                @Override
+                public boolean isCancelled() {
+                    return false;
+                }
+            };
+            String error = isImport
+                    ? ModelInstaller.importFromUri(getApplicationContext(), uri, progress)
+                    : ModelInstaller.download(getApplicationContext(), progress);
+            long secs = Math.max(1L, (System.currentTimeMillis() - startMs) / 1000L);
+            modelProgressText = "";
+            modelJobRunning = false;
+            final String msg = error == null
+                    ? (isImport ? "Model imported" : "Model downloaded") + " in " + secs
+                            + "s. Local Qwen is ready."
+                    : (isImport ? "Import failed: " : "Download failed: ") + error;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                boolean cycleBusy = EngineStore.get(MainActivity.this).isCycleRunning();
+                if (modelImportButton != null) modelImportButton.setEnabled(!cycleBusy);
+                if (modelDownloadButton != null) modelDownloadButton.setEnabled(!cycleBusy);
+                refreshLocalModelView();
+                appendLog(msg);
+                Toast.makeText(MainActivity.this, error == null ? "Local model ready!" : "Model setup failed – see log",
+                        Toast.LENGTH_LONG).show();
+            });
+        }, isImport ? "aion-model-import" : "aion-model-download").start();
+    }
+
+    private void startPollinationsLogin() {
+        final int gen;
+        synchronized (LOGIN_LOCK) {
+            loginGeneration++;
+            gen = loginGeneration;
+        }
+        if (aiConnectButton != null) {
+            aiConnectButton.setEnabled(false);
+        }
+        if (loginStatusView != null) {
+            loginStatusView.setText("Contacting Pollinations for a secure login code…");
+        }
+        final android.content.Context appCtx = getApplicationContext();
+        new Thread(() -> {
+            try {
+                PollinationsLogin.DeviceCode dc = PollinationsLogin.requestDeviceCode();
+                runOnUiThread(() -> {
+                    if (gen != loginGeneration) {
+                        return;
+                    }
+                    if (loginStatusView != null) {
+                        loginStatusView.setText("Browser opened – please sign in (free, e.g. with GitHub) "
+                                + "and confirm code:\n" + dc.userCode + "\nWaiting for confirmation…");
+                    }
+                    try {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                                getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                                    "Pollinations code", dc.userCode));
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    appendLog("Pollinations login: browser opened. Approve code " + dc.userCode
+                            + " (code copied to clipboard). Key validity default 90 days (editable on consent page).");
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(dc.verificationUrlComplete)));
+                    } catch (Exception e) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(dc.verificationUrl)));
+                        } catch (Exception e2) {
+                            appendLog("Could not open browser automatically. Open "
+                                    + dc.verificationUrl + " and enter code " + dc.userCode);
+                        }
+                    }
+                });
+
+                long intervalMs = Math.max(10L, (long) dc.intervalSec) * 1000L;
+                long deadline = System.currentTimeMillis() + dc.expiresInSec * 1000L;
+                long lastStatusUpdate = System.currentTimeMillis();
+                while (gen == loginGeneration && System.currentTimeMillis() < deadline) {
+                    try {
+                        Thread.sleep(intervalMs);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    if (gen != loginGeneration) {
+                        return;
+                    }
+                    PollinationsLogin.PollResult result;
+                    try {
+                        result = PollinationsLogin.pollOnce(dc.deviceCode);
+                    } catch (Exception pollError) {
+                        String msg = pollError.getMessage() == null ? "" : pollError.getMessage();
+                        // Permanent outcomes end the flow; transient 5xx/network blips keep polling.
+                        if (msg.contains("Login denied") || msg.contains("access_denied")
+                                || msg.contains("expired_token") || msg.contains("code expired")
+                                || msg.contains("Invalid device") || msg.contains("Unknown device")) {
+                            throw pollError;
+                        }
+                        intervalMs = Math.min(intervalMs + 5000L, 30000L);
+                        runOnUiThread(() -> {
+                            if (gen == loginGeneration && loginStatusView != null) {
+                                loginStatusView.setText("Network hiccup during login check – retrying…\nCode: "
+                                        + dc.userCode);
+                            }
+                        });
+                        continue;
+                    }
+                    if ("ok".equals(result.status) && result.accessToken != null
+                            && !result.accessToken.trim().isEmpty()) {
+                        synchronized (LOGIN_LOCK) {
+                            if (gen != loginGeneration) {
+                                return;
+                            }
+                            DualBoxProvider.applyConnectedKey(appCtx, result.accessToken);
+                        }
+                        runOnUiThread(() -> {
+                            if (gen != loginGeneration) {
+                                return;
+                            }
+                            if (loginStatusView != null) {
+                                loginStatusView.setText("Connected to Pollinations ✓ Online account key saved.");
+                            }
+                            refreshRemoteInputs();
+                            aiBackendView.setText(DualBoxProvider.describeCurrent(MainActivity.this));
+                            appendLog("Pollinations account connected! Online AI now uses your own key (free models first, 20 req/min per account).");
+                            if (aiConnectButton != null) {
+                                aiConnectButton.setEnabled(true);
+                            }
+                            Toast.makeText(MainActivity.this, "Pollinations connected!", Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
+                    if ("slow_down".equals(result.status)) {
+                        intervalMs = Math.min(intervalMs + 5000L, 30000L);
+                    } else if (System.currentTimeMillis() - lastStatusUpdate > 30000L) {
+                        lastStatusUpdate = System.currentTimeMillis();
+                        runOnUiThread(() -> {
+                            if (gen == loginGeneration && loginStatusView != null) {
+                                loginStatusView.setText("Still waiting for browser confirmation of code "
+                                        + dc.userCode + " … (tap Connect again for a fresh code)");
+                            }
+                        });
+                    }
+                }
+                if (gen == loginGeneration) {
+                    runOnUiThread(() -> {
+                        if (loginStatusView != null) {
+                            loginStatusView.setText("Login timed out (code expired). Tap Connect to start a new login.");
+                        }
+                        if (aiConnectButton != null) {
+                            aiConnectButton.setEnabled(true);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                final String err = e.getMessage() == null ? String.valueOf(e) : e.getMessage();
+                runOnUiThread(() -> {
+                    if (gen != loginGeneration) {
+                        return;
+                    }
+                    if (loginStatusView != null) {
+                        loginStatusView.setText("Pollinations login error: " + err);
+                    }
+                    appendLog("Pollinations login failed: " + err);
+                    if (aiConnectButton != null) {
+                        aiConnectButton.setEnabled(true);
+                    }
+                });
+            }
+        }, "aion-polli-login").start();
+    }
+
+    private void testAiConnection() {
+        setActionsEnabled(false);
+        appendLog("Testing AI connection (online first, local Qwen fallback)…");
+        new Thread(() -> {
+            String resultText;
+            try {
+                DualBoxProvider provider = new DualBoxProvider(getApplicationContext());
+                String reply = provider.complete(
+                        "In one short sentence, say which model you are and give one idea for a helpful phone assistant.");
+                String clean = reply == null ? "" : reply.replaceAll("\\s+", " ").trim();
+                if (clean.length() > 350) {
+                    clean = clean.substring(0, 350) + "…";
+                }
+                resultText = "AI test succeeded via " + provider.getLastSource()
+                        + " (" + provider.getLastDetail() + "):\n" + clean;
+            } catch (Exception e) {
+                resultText = "AI test failed: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+            }
+            final String message = resultText;
+            runOnUiThread(() -> {
+                appendLog(message);
+                aiBackendView.setText(DualBoxProvider.describeCurrent(MainActivity.this));
+                setActionsEnabled(true);
+                Toast.makeText(MainActivity.this,
+                        message.startsWith("AI test succeeded") ? "AI test OK" : "AI test failed",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }, "aion-ai-test").start();
     }
 
     private void setActionsEnabled(boolean enabled) {

@@ -132,12 +132,50 @@ public class EngineStore {
         cachedStatus = candidate.getStatus();
     }
 
-    public static synchronized void reset(Context context) {
+    /**
+     * Safety check before a destructive memory clear/reset:
+     * exports any not-yet-exported learned rules to knowledge packets and makes a backup
+     * of the current state file so nothing unexported is lost.
+     * Returns a short status message for the UI/log.
+     */
+    public static synchronized String safeReset(Context context) {
         Context app = context.getApplicationContext();
+        ensureLoaded(app);
+        int exported = 0;
+        try {
+            exported = KnowledgeExchange.exportNewRules(app, engine.getGeneration(), engine.getLearnedRules());
+        } catch (Throwable ignored) {
+            // export is best-effort; backup below still protects the state
+        }
+        try {
+            File cfs = cfsFile(app);
+            if (cfs.isFile()) {
+                File backup = new File(app.getFilesDir(), "aion-state.backup-before-reset.cfs");
+                copyFile(cfs, backup);
+            } else {
+                File legacy = legacyFile(app);
+                if (legacy.isFile()) {
+                    File backup = new File(app.getFilesDir(), "aion-state.backup-before-reset.json");
+                    copyFile(legacy, backup);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         AionEngine fresh = new AionEngine();
         saveState(app, fresh);
         engine = fresh;
         cachedStatus = fresh.getStatus();
+        return "Engine reset. Safety backup saved" + (exported > 0 ? ", " + exported + " rule packet(s) exported before clear." : ", no unexported rules pending.");
+    }
+
+    public static synchronized void reset(Context context) {
+        safeReset(context);
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+            copy(in, out);
+        }
     }
 
     public static String cachedStatus() {

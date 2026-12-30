@@ -1070,6 +1070,8 @@ public class AionEngine {
     private static final int MAX_INSIGHT_CHARS = 500;
     private static final int MAX_PLANNED_TASKS = 3;
     private static final int MAX_RULES_PER_DOMAIN = 12;
+    private static final int INSIGHT_PROMOTE_REPEAT_COUNT = 2;
+    private static final int INSIGHT_PROMOTE_SCORE = 3;
     public static final String CYCLE_SKIPPED_PREFIX = "[CYCLE SKIPPED]";
     public static final String INSIGHT_SOURCE_MODEL = "model";
     public static final String INSIGHT_SOURCE_HEURISTIC = "heuristic";
@@ -1082,6 +1084,7 @@ public class AionEngine {
     private final List<Map<String, Object>> currentState = new ArrayList<>();
     private final List<String> recentOutputHashes = new ArrayList<>();
     private final List<String> recentInsights = new ArrayList<>();
+    private final Map<String, Integer> insightUtility = new LinkedHashMap<>();
 
     private final EmpiricalEvaluator evaluator = new EmpiricalEvaluator();
     private final ResonantEntropyGovernor entropyGovernor = new ResonantEntropyGovernor();
@@ -1467,6 +1470,61 @@ public class AionEngine {
         return clean;
     }
 
+    private static String insightKey(String insight) {
+        if (insight == null) return "";
+        return insight.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isPhilosophicalDrift(String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        String[] drift = {
+                "spotlight, not a floodlight", "breath is your anchor", "attention is a finite resource",
+                "meaning of life", "consciousness is", "soul is", "meditation", "mindfulness"
+        };
+        for (String d : drift) {
+            if (lower.contains(d)) return true;
+        }
+        // Heuristic: very metaphorical and no concrete engineering/action tokens.
+        int hints = 0;
+        String[] concrete = {"file", "code", "rule", "test", "build", "packet", "export", "cycle", "engine",
+                "memory", "latency", "error", "fix", "check", "verify", "metric", "log", "config", "task"};
+        for (String c : concrete) {
+            if (lower.contains(c)) hints++;
+        }
+        int metaphor = 0;
+        String[] poetic = {"spotlight", "floodlight", "anchor", "journey", "soul", "spirit", "breathe", "breath", "wisdom"};
+        for (String p : poetic) {
+            if (lower.contains(p)) metaphor++;
+        }
+        return hints == 0 && metaphor >= 2;
+    }
+
+    private int noteInsightUtility(String insight) {
+        String key = insightKey(insight);
+        if (key.isEmpty()) return 0;
+        int score = insightUtility.containsKey(key) ? insightUtility.get(key) + 1 : 1;
+        insightUtility.put(key, score);
+        while (insightUtility.size() > 64) {
+            String oldest = insightUtility.keySet().iterator().next();
+            insightUtility.remove(oldest);
+        }
+        return score;
+    }
+
+    private boolean shouldPromoteInsight(String insight, int utilityScore) {
+        if (insight == null) return false;
+        if (isPhilosophicalDrift(insight)) return false;
+        if (utilityScore >= INSIGHT_PROMOTE_REPEAT_COUNT) return true;
+        String lower = insight.toLowerCase(Locale.ROOT);
+        String[] concrete = {"fix", "verify", "test", "export", "packet", "rule", "config", "error", "latency", "memory", "log", "build", "check"};
+        int hits = 0;
+        for (String c : concrete) {
+            if (lower.contains(c)) hits++;
+        }
+        return utilityScore >= 1 && hits >= 2 && lower.length() >= 40;
+    }
+
     private void rememberInsight(String insight) {
         if (insight == null || insight.trim().isEmpty()) {
             return;
@@ -1478,8 +1536,37 @@ public class AionEngine {
         }
         recentInsights.add(insight);
         while (recentInsights.size() > MAX_RECENT_INSIGHTS) {
-            recentInsights.remove(0);
+            String dropped = recentInsights.remove(0);
+            // A useful insight that falls out of the short window becomes a hypothesis candidate
+            // (never a direct rule) so it can still be audited/crystallized instead of being lost.
+            String key = insightKey(dropped);
+            int score = insightUtility.containsKey(key) ? insightUtility.get(key) : 0;
+            if (score >= INSIGHT_PROMOTE_SCORE && shouldPromoteInsight(dropped, score)) {
+                promoteInsightToHypothesis(dropped, score);
+            }
         }
+    }
+
+    private void promoteInsightToHypothesis(String insight, int utilityScore) {
+        if (insight == null || insight.trim().isEmpty()) return;
+        String premise = compactText(insight, 280);
+        for (AdaptiveHypothesisEngine.EvolutionaryHypothesis h : driftMonitor.hypothesisEngine.pool.values()) {
+            if (h == null || h.premise == null) continue;
+            if (h.premise.equalsIgnoreCase(premise) && !"FALSIFIED_ARCHIVED".equals(h.status)) {
+                return; // already being considered
+            }
+        }
+        AdaptiveHypothesisEngine.EvolutionaryHypothesis h = new AdaptiveHypothesisEngine.EvolutionaryHypothesis();
+        h.hypothesisId = "hyp_insight_gen" + generation + "_" + Math.abs(premise.hashCode());
+        h.generation = generation;
+        h.sourceChannel = "RECENT_INSIGHT_PROMOTION";
+        h.rawSignal = premise;
+        h.premise = premise;
+        h.predictedBenefit = "Promoted repeated/useful insight (utility=" + utilityScore + ") for audit before crystallization";
+        h.confidence = 0.55;
+        h.status = "PROBING";
+        h.evidenceFor.add("Repeated/useful insight survived utility threshold (" + utilityScore + ")");
+        driftMonitor.hypothesisEngine.pool.put(h.hypothesisId, h);
     }
 
     public static boolean isFallbackTemplateText(String text) {
@@ -1574,7 +1661,12 @@ public class AionEngine {
                     : "Autonomous heuristic iteration: Task '" + currentTask
                     + "' processed considering " + learnedRules.size() + " core rules.";
             if (modelInsight) {
+                int utility = noteInsightUtility(insight);
                 rememberInsight(insight);
+                // Promote immediately when clearly useful/repeated; never store philosophical drift as a rule.
+                if (shouldPromoteInsight(insight, utility)) {
+                    promoteInsightToHypothesis(insight, utility);
+                }
             }
             String insightSource = modelInsight ? INSIGHT_SOURCE_MODEL : INSIGHT_SOURCE_HEURISTIC;
 
@@ -2068,6 +2160,11 @@ public class AionEngine {
         root.put("archivedRules", new JSONArray(archivedRules));
         root.put("userTasks", new JSONArray(userTasks));
         root.put("recentInsights", new JSONArray(recentInsights));
+        JSONObject util = new JSONObject();
+        for (Map.Entry<String, Integer> en : insightUtility.entrySet()) {
+            util.put(en.getKey(), en.getValue());
+        }
+        root.put("insightUtility", util);
         root.put("lastOntologicalDrift", lastOntologicalDrift);
         root.put("lastGradientForce", lastGradientForce);
         root.put("lastDojoSuccess", lastDojoSuccess);
@@ -2222,6 +2319,20 @@ public class AionEngine {
                 }
                 while (e.recentInsights.size() > MAX_RECENT_INSIGHTS) {
                     e.recentInsights.remove(0);
+                }
+            }
+            e.insightUtility.clear();
+            JSONObject util = root.optJSONObject("insightUtility");
+            if (util != null) {
+                JSONArray names = util.names();
+                if (names != null) {
+                    for (int i = 0; i < names.length(); i++) {
+                        String k = names.optString(i, "");
+                        int v = util.optInt(k, 0);
+                        if (!k.isEmpty() && v > 0) {
+                            e.insightUtility.put(k, v);
+                        }
+                    }
                 }
             }
 

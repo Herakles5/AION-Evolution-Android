@@ -15,8 +15,12 @@ public class LocalServer {
     public static final int PORT = 8080;
     public static final String BASE_URL = "http://127.0.0.1:" + PORT;
     public static final String MODEL_NAME = "Qwen3.5-2B-Q4_0.gguf";
+    public static final String MODEL_URL =
+            "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_0.gguf";
+    public static final long MODEL_BYTES = 1214873856L;
 
     private static Process process;
+    private static long runningModelLength = -1L;
 
     public static File modelFile(Context context) {
         File dir = context.getExternalFilesDir(null);
@@ -55,6 +59,7 @@ public class LocalServer {
         if (process != null) {
             Process running = process;
             process = null;
+            runningModelLength = -1L;
             try {
                 running.destroy();
             } catch (Exception ignored) {
@@ -67,13 +72,29 @@ public class LocalServer {
      * erreichbar ist, sonst eine Fehlermeldung.
      */
     public static synchronized String ensureRunning(Context context) {
-        if (isHealthy(700)) {
-            return null;
-        }
-
         File model = modelFile(context);
+        if (isHealthy(700)) {
+            // If the model file on disk was replaced since this server process
+            // started, restart our process so the new model is actually loaded.
+            if (process != null && process.isAlive() && runningModelLength > 0
+                    && model.isFile() && model.length() != runningModelLength) {
+                Process stale = process;
+                process = null;
+                runningModelLength = -1L;
+                try {
+                    stale.destroy();
+                    stale.waitFor(4, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ignored) {
+                }
+            } else {
+                return null;
+            }
+        }
         if (!model.isFile()) {
-            return "Local model missing: " + model.getAbsolutePath();
+            return "Local model missing (tap Import or Download in AION)";
+        }
+        if (model.length() < ModelInstaller.MIN_MODEL_BYTES) {
+            return "Local model incomplete (re-import or re-download in AION)";
         }
 
         File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
@@ -85,6 +106,7 @@ public class LocalServer {
         try {
             if (process != null && !process.isAlive()) {
                 process = null;
+                runningModelLength = -1L;
             }
             if (process == null) {
                 ProcessBuilder builder = new ProcessBuilder(
@@ -106,6 +128,7 @@ public class LocalServer {
                 }
                 builder.redirectOutput(ProcessBuilder.Redirect.appendTo(log));
                 process = builder.start();
+                runningModelLength = model.length();
             }
 
             long deadline = System.currentTimeMillis() + 120000L;
