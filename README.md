@@ -205,6 +205,7 @@ dist/AION-Evolution-2.28.apk Prebuilt, signed APK (versionCode 39, versionName 2
 dist/AION-Evolution-2.29.apk Prebuilt, signed APK (versionCode 40, versionName 2.29)
 dist/AION-Evolution-2.30.apk Prebuilt, signed APK (versionCode 41, versionName 2.30)
 dist/AION-Evolution-2.31.apk Prebuilt, signed APK (versionCode 42, versionName 2.31)
+dist/AION-Evolution-2.32.apk Prebuilt, signed APK (versionCode 43, versionName 2.32)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -238,7 +239,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.31.apk
+adb install -r dist/AION-Evolution-2.32.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
@@ -247,3 +248,16 @@ The first response takes ~30–60 s while the model loads.
 ## In-app update
 
 The service checks once per day for a newer release in `dist/latest.json` (GitHub raw). If a newer version is available it downloads the signed APK to app-private storage, verifies the SHA-256 checksum from the manifest, and launches the system installer (PackageInstaller). If "Install unknown apps" is not yet granted, Android opens the system settings page first.
+
+## Ethical boundary gate (v2.32)
+
+Gated action classes (`mutating`, `external_io`, `destructive`) are checked before execution. In strict mode (`Zyklus gesammelt`) every send/delete needs its own approval, and mutating cycle state writes are gated per generation target. Without a valid token the action falls back to `draft_and_queue`: the payload is stored as a draft, the decision is appended to `audit.jsonl`, and a notification opens the gate UI.
+
+Per `targetId` there is exactly one pending draft; further changes on the same target (e.g. additional generation saves or packet updates) update that draft (`DRAFT_UPDATED`) instead of creating new drafts/notifications. An `approval_token` is bound to `targetId + diffHash + expiresAt` and is one-shot; approval covers the diff currently stored in the draft at approval time.
+
+Draft JSON shape:
+```json
+{"schema":"aion.ethical.boundary.v1","id":"draft-...","actionClass":"mutating|external_io|destructive","targetId":"...","diffHash":"sha256","summary":"...","payloadPath":"...","createdAt":"...","reversible":true}
+```
+
+Open the app and tap **Ethical Gate (N)** to review pending drafts, then approve (mint/consume token, run action) or deny.

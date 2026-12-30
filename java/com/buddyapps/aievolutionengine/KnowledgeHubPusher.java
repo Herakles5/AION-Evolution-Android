@@ -132,6 +132,27 @@ public final class KnowledgeHubPusher {
                 }
 
                 byte[] data = readAllBytes(f);
+                try {
+                    String payload = new String(data, StandardCharsets.UTF_8);
+                    EthicalBoundaryGate.Decision decision = EthicalBoundaryGate.check(
+                            context,
+                            EthicalBoundaryGate.ACTION_EXTERNAL_IO,
+                            "hub-push:" + name,
+                            EthicalBoundaryGate.sha256(payload),
+                            true,
+                            true,
+                            false,
+                            "Push knowledge packet " + name,
+                            payload);
+                    if (decision == null || !decision.allowed) {
+                        Log.i(TAG, "Ethical gate blocked hub push for " + name
+                                + " (draft " + (decision == null ? "?" : decision.draftId) + ")");
+                        continue;
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Ethical gate check failed for hub push " + name + ": " + t);
+                    continue;
+                }
                 JSONObject body = new JSONObject();
                 body.put("message", "Android knowledge hub: " + name + " from Android evolution engine");
                 body.put("content", Base64.encodeToString(data, Base64.NO_WRAP));
@@ -166,6 +187,71 @@ public final class KnowledgeHubPusher {
         }
         editor.apply();
         return uploaded;
+    }
+
+    /**
+     * Executes an already-approved hub push directly (gate token already consumed by approveAndRun).
+     * Uploads the payload as the outbox packet identified by targetId ("hub-push:<name>") without
+     * a second gate check, then marks it as pushed. Throws on failure.
+     */
+    public static synchronized void restoreApprovedPacket(Context context, String targetId, String payload) throws Exception {
+        String name = targetId == null ? "" : targetId;
+        String prefix = "hub-push:";
+        if (name.startsWith(prefix)) {
+            name = name.substring(prefix.length());
+        }
+        if (name.trim().isEmpty()) {
+            throw new IllegalArgumentException("Missing packet name for approved push");
+        }
+        SharedPreferences prefs = prefs(context);
+        String token = prefs.getString(KEY_TOKEN, "");
+        token = token == null ? "" : token.trim();
+        if (token.isEmpty()) {
+            throw new IOException("GitHub token not configured");
+        }
+        String repo = prefs.getString(KEY_REPO, DEFAULT_REPO);
+        if (repo == null || repo.trim().isEmpty()) repo = DEFAULT_REPO;
+        repo = repo.trim();
+        String branch = prefs.getString(KEY_BRANCH, DEFAULT_BRANCH);
+        if (branch == null || branch.trim().isEmpty()) branch = DEFAULT_BRANCH;
+        branch = branch.trim();
+
+        byte[] data = (payload == null ? "" : payload).getBytes(StandardCharsets.UTF_8);
+        String path = KnowledgeExchange.HUB_SUBDIR + "/" + name;
+        String apiPath = API + "/repos/" + repo + "/contents/" + path;
+        String encodedBranch = URLEncoder.encode(branch, "UTF-8");
+
+        File stateFile = new File(context.getFilesDir(), PUSHED_STATE_FILE);
+        Set<String> pushed = loadPushed(stateFile);
+        if (pushed.contains(name)) {
+            return;
+        }
+
+        HttpResult check = request("GET", apiPath + "?ref=" + encodedBranch, token, null);
+        if (check.status == 200) {
+            pushed.add(name);
+            savePushed(stateFile, pushed);
+            return;
+        }
+        if (check.status != 404) {
+            throw new IOException(describeHttp("check " + name, check));
+        }
+
+        JSONObject body = new JSONObject();
+        body.put("message", "Android knowledge hub: " + name + " from Android evolution engine");
+        body.put("content", Base64.encodeToString(data, Base64.NO_WRAP));
+        body.put("branch", branch);
+        HttpResult put = request("PUT", apiPath, token, body.toString());
+        if (put.status == 201 || put.status == 200) {
+            pushed.add(name);
+            savePushed(stateFile, pushed);
+            long now = System.currentTimeMillis();
+            prefs.edit().putString(KEY_LAST_STATUS,
+                    "Pushed approved packet " + name + " to " + repo + "@" + branch)
+                    .putLong(KEY_LAST_PUSH, now).apply();
+            return;
+        }
+        throw new IOException(describeHttp("upload " + name, put));
     }
 
     private static String describeHttp(String action, HttpResult res) {

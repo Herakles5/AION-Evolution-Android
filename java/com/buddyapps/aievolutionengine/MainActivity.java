@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private static volatile int loginGeneration = 0;
     private LiveMonitorView liveMonitorView;
     private Button earthquakeButton;
+    private Button ethicalGateButton;
     private int cycleCounter = 0;
     private final List<Button> actionButtons = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -74,6 +75,9 @@ public class MainActivity extends Activity {
             }
             if (githubStatusView != null) {
                 githubStatusView.setText(KnowledgeHubPusher.describeStatus(MainActivity.this));
+            }
+            if (ethicalGateButton != null) {
+                updateEthicalGateButton();
             }
             statusView.setText(EngineStore.cachedStatus());
             if (liveMonitorView != null) {
@@ -367,6 +371,11 @@ public class MainActivity extends Activity {
         githubStatusView.setText(KnowledgeHubPusher.describeStatus(this));
         content.addView(githubStatusView);
 
+        ethicalGateButton = new Button(this);
+        updateEthicalGateButton();
+        ethicalGateButton.setOnClickListener(v -> showEthicalGateDialog());
+        content.addView(ethicalGateButton);
+
         Button resetButton = new Button(this);
         resetButton.setText("Reset");
         resetButton.setOnClickListener(v -> {
@@ -411,6 +420,138 @@ public class MainActivity extends Activity {
         refreshAutonomousStatus();
         logView.setText("Java port with built-in local engine started.");
         maybeAutoPullSharedRules();
+        if (getIntent() != null && getIntent().getBooleanExtra("aion_show_gate", false)) {
+            getIntent().removeExtra("aion_show_gate");
+            showEthicalGateDialog();
+        }
+    }
+
+    private void updateEthicalGateButton() {
+        if (ethicalGateButton == null) return;
+        int n = 0;
+        try {
+            n = EthicalBoundaryGate.pendingDrafts(this).size();
+        } catch (Throwable ignored) {
+        }
+        ethicalGateButton.setText("Ethical Gate (" + n + ")");
+    }
+
+    private void showEthicalGateDialog() {
+        final List<EthicalBoundaryGate.Draft> drafts;
+        try {
+            drafts = EthicalBoundaryGate.pendingDrafts(this);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Gate read failed: " + t, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (drafts.isEmpty()) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Ethical Gate")
+                    .setMessage("No pending drafts.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        CharSequence[] items = new CharSequence[drafts.size()];
+        for (int i = 0; i < drafts.size(); i++) {
+            EthicalBoundaryGate.Draft d = drafts.get(i);
+            String hash = d.diffHash == null ? "" : d.diffHash;
+            if (hash.length() > 12) hash = hash.substring(0, 12) + "...";
+            items[i] = "[" + d.actionClass + "] " + d.summary
+                    + "\nTarget: " + d.targetId
+                    + "\nDiff: " + hash;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Ethical Gate - pending drafts")
+                .setItems(items, (dialog, which) -> showDraftActionDialog(drafts.get(which)))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showDraftActionDialog(final EthicalBoundaryGate.Draft draft) {
+        String hash = draft.diffHash == null ? "" : draft.diffHash;
+        if (hash.length() > 16) hash = hash.substring(0, 16) + "...";
+        String msg = "Action: " + draft.actionClass
+                + "\nTarget: " + draft.targetId
+                + "\nDiff: " + hash
+                + "\nReversible: " + draft.reversible
+                + "\n\n" + draft.summary;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Draft " + draft.id)
+                .setMessage(msg)
+                .setPositiveButton("Freigeben", (dialog, which) -> runApprovedDraft(draft))
+                .setNegativeButton("Verwerfen", (dialog, which) -> denyDraft(draft))
+                .setNeutralButton("Back", (dialog, which) -> showEthicalGateDialog())
+                .show();
+    }
+
+    private void denyDraft(final EthicalBoundaryGate.Draft draft) {
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                ok = EthicalBoundaryGate.deny(MainActivity.this, draft.id);
+            } catch (Throwable ignored) {
+            }
+            final boolean result = ok;
+            runOnUiThread(() -> {
+                Toast.makeText(MainActivity.this, result ? "Draft denied: " + draft.id : "Deny failed: " + draft.id, Toast.LENGTH_SHORT).show();
+                updateEthicalGateButton();
+                showEthicalGateDialog();
+            });
+        }, "aion-gate-deny").start();
+    }
+
+    private void runApprovedDraft(final EthicalBoundaryGate.Draft draft) {
+        final String actionClass = draft.actionClass;
+        final String targetId = draft.targetId;
+        final String draftId = draft.id;
+        Toast.makeText(this, "Approving draft...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = false;
+            String err = null;
+            try {
+                ok = EthicalBoundaryGate.approveAndRun(MainActivity.this, draftId, new EthicalBoundaryGate.Executor() {
+                    @Override
+                    public void run(String payload) throws Exception {
+                        if (EthicalBoundaryGate.ACTION_MUTATING.equals(actionClass)) {
+                            boolean committed = EngineStore.commitApprovedState(MainActivity.this, payload);
+                            if (!committed) {
+                                throw new java.io.IOException("Approved state commit failed");
+                            }
+                        } else if (EthicalBoundaryGate.ACTION_DESTRUCTIVE.equals(actionClass)) {
+                            String res = EngineStore.commitApprovedReset(MainActivity.this);
+                            if (res == null || res.startsWith("Reset blocked")) {
+                                throw new java.io.IOException("Approved reset failed: " + res);
+                            }
+                        } else if (EthicalBoundaryGate.ACTION_EXTERNAL_IO.equals(actionClass)) {
+                            KnowledgeHubPusher.restoreApprovedPacket(MainActivity.this, targetId, payload);
+                        } else {
+                            throw new IllegalArgumentException("Unknown action class: " + actionClass);
+                        }
+                    }
+                });
+            } catch (Throwable t) {
+                err = t.getMessage() == null ? t.toString() : t.getMessage();
+            }
+            final boolean result = ok;
+            final String ferr = err;
+            runOnUiThread(() -> {
+                if (result) {
+                    Toast.makeText(MainActivity.this, "Approved: " + draftId, Toast.LENGTH_SHORT).show();
+                    engine = EngineStore.get(MainActivity.this);
+                    updateStatus();
+                    refreshAutonomousStatus();
+                    if (liveMonitorView != null) {
+                        SharedPreferences p = getSharedPreferences(EvolutionService.PREFS, MODE_PRIVATE);
+                        liveMonitorView.update(EngineStore.get(MainActivity.this), p.getString(EvolutionService.KEY_LAST_EVENT, ""));
+                    }
+                } else {
+                    Toast.makeText(MainActivity.this, "Approve failed: " + draftId + (ferr == null ? "" : " (" + ferr + ")"), Toast.LENGTH_LONG).show();
+                }
+                updateEthicalGateButton();
+                showEthicalGateDialog();
+            });
+        }, "aion-gate-approve").start();
     }
 
     /** A fresh/second device with only a few local packets pulls the shared hub once so its
@@ -433,6 +574,16 @@ public class MainActivity extends Activity {
                 appendLog("Shared hub sync: " + res.describe());
             });
         }, "aion-github-auto-pull").start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("aion_show_gate", false)) {
+            intent.removeExtra("aion_show_gate");
+            showEthicalGateDialog();
+        }
     }
 
     @Override

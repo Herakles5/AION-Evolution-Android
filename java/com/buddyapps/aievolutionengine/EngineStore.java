@@ -135,8 +135,58 @@ public class EngineStore {
             return; // reset in the meantime: do not write back the old run.
         }
         Context app = context.getApplicationContext();
+        try {
+            String payload = serializeStateJson(app, candidate);
+            String diffHash = EthicalBoundaryGate.sha256(payload);
+            EthicalBoundaryGate.Decision decision = EthicalBoundaryGate.check(
+                    app,
+                    EthicalBoundaryGate.ACTION_MUTATING,
+                    "cycle:" + candidate.getGeneration(),
+                    diffHash,
+                    true,
+                    false,
+                    false,
+                    "Gen " + candidate.getGeneration() + " state update",
+                    payload);
+            if (decision == null || !decision.allowed) {
+                String draftId = decision == null ? "?" : decision.draftId;
+                Log.i(TAG, "Ethical gate blocked state save (Gen " + candidate.getGeneration() + "), draft " + draftId);
+                return;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Ethical gate check failed for state save: " + t);
+            return;
+        }
         saveState(app, candidate);
         cachedStatus = candidate.getStatus();
+    }
+
+    /**
+     * Commits an already-approved state payload (gate token already consumed by approveAndRun).
+     * Saves directly without a second gate check.
+     */
+    public static synchronized boolean commitApprovedState(Context context, String payloadJson) {
+        Context app = context.getApplicationContext();
+        File tmp = tempFile(app);
+        try {
+            if (payloadJson == null) {
+                payloadJson = "";
+            }
+            writeAll(tmp, payloadJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            AionEngine loaded = AionEngine.loadFromFile(tmp);
+            if (loaded == null) {
+                return false;
+            }
+            saveState(app, loaded);
+            engine = loaded;
+            cachedStatus = loaded.getStatus();
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "Could not commit approved state: " + t);
+            return false;
+        } finally {
+            deleteQuietly(tmp);
+        }
     }
 
     /**
@@ -148,6 +198,39 @@ public class EngineStore {
     public static synchronized String safeReset(Context context) {
         Context app = context.getApplicationContext();
         ensureLoaded(app);
+        try {
+            String stateContent = readStateFileContent(app);
+            String diffHash = EthicalBoundaryGate.sha256(stateContent);
+            EthicalBoundaryGate.Decision decision = EthicalBoundaryGate.check(
+                    app,
+                    EthicalBoundaryGate.ACTION_DESTRUCTIVE,
+                    "engine-reset:" + engine.getGeneration(),
+                    diffHash,
+                    true,
+                    false,
+                    true,
+                    "Engine reset (Gen " + engine.getGeneration() + ")",
+                    diffHash);
+            if (decision == null || !decision.allowed) {
+                String draftId = decision == null ? "?" : decision.draftId;
+                Log.i(TAG, "Ethical gate blocked engine reset, draft " + draftId);
+                return "Reset blocked by ethical boundary gate; draft " + draftId + " queued for approval.";
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Ethical gate check failed for engine reset: " + t);
+            return "Reset blocked by ethical boundary gate (check failed): " + t;
+        }
+        return safeResetUnchecked(app);
+    }
+
+    /** Executes the actual reset without a gate check (used after approval token consumption). */
+    public static synchronized String commitApprovedReset(Context context) {
+        Context app = context.getApplicationContext();
+        ensureLoaded(app);
+        return safeResetUnchecked(app);
+    }
+
+    private static String safeResetUnchecked(Context app) {
         int exported = 0;
         int exportedCrystals = 0;
         try {
@@ -226,6 +309,17 @@ public class EngineStore {
         return loaded;
     }
 
+    private static String serializeStateJson(Context app, AionEngine candidate) throws Exception {
+        File tmp = tempFile(app);
+        try {
+            candidate.saveToFile(tmp);
+            byte[] json = readAll(tmp);
+            return new String(json, java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            deleteQuietly(tmp);
+        }
+    }
+
     private static void saveState(Context app, AionEngine candidate) {
         File legacy = legacyFile(app);
         File tmp = tempFile(app);
@@ -257,6 +351,21 @@ public class EngineStore {
         } catch (Exception e) {
             Log.e(TAG, "Legacy migration to CFS failed: " + e);
         }
+    }
+
+    private static String readStateFileContent(Context app) {
+        try {
+            File cfs = cfsFile(app);
+            if (cfs.isFile()) {
+                return new String(readAll(cfs), java.nio.charset.StandardCharsets.ISO_8859_1);
+            }
+            File legacy = legacyFile(app);
+            if (legacy.isFile()) {
+                return new String(readAll(legacy), java.nio.charset.StandardCharsets.ISO_8859_1);
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     private static byte[] readAll(File file) throws IOException {
