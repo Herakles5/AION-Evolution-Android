@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
         content.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Dual-boxing AI: AION uses online AI first and falls back automatically to the local Qwen engine on this phone. For reliable online AI without the shared 45-second-per-network free limit, tap 'Connect Pollinations' below (free account, own API key per phone). For offline/local AI, import Qwen3.5-2B-Q4_0.gguf from SD card or download it once.");
+        note.setText("Cloud-first AI: AION nutzt immer die Internet-/Cloud-KI. Die lokale Qwen-KI läuft nur im Notfall (Flugmodus oder kein Netz). Für stabile Cloud-Nutzung Pollinations verbinden (kostenloser Account, eigener API-Key). Für den Notfall lokale Qwen3.5-2B-Q4_0.gguf importieren oder einmal herunterladen.");
         note.setTextSize(16);
         content.addView(note);
 
@@ -243,7 +243,7 @@ public class MainActivity extends Activity {
         content.addView(saveRemoteButton);
 
         Button testAiButton = new Button(this);
-        testAiButton.setText("Test AI connection now (online + local fallback)");
+        testAiButton.setText("Test AI connection now (cloud first, local only in emergency)");
         testAiButton.setOnClickListener(v -> testAiConnection());
         actionButtons.add(testAiButton);
         content.addView(testAiButton);
@@ -747,14 +747,14 @@ public class MainActivity extends Activity {
         final int myCycle = ++cycleCounter;
         final String url = serverUrl();
         setActionsEnabled(false);
-        appendLog("Evolution cycle started. Remote AI is tried first; the local model is the fallback, so this can take a few minutes.");
+        appendLog("Evolution cycle started. Cloud AI is used by default; local model is only used in airplane mode or without network.");
         new Thread(() -> {
             StringBuilder result = new StringBuilder();
             boolean ranCycle = false;
             try {
                 // Never call engine methods on the UI thread; the engine itself also
                 // keeps its lock free during model calls. Dual-boxing: remote AI first,
-                // local Qwen only when the remote is unreachable or fails.
+                // Local Qwen only in emergency fallback (airplane mode / no network).
                 DualBoxProvider provider = new DualBoxProvider(MainActivity.this);
                 currentEngine.setInferenceProvider(provider);
                 String cycleResult = currentEngine.runCycle();

@@ -207,6 +207,7 @@ dist/AION-Evolution-2.30.apk Prebuilt, signed APK (versionCode 41, versionName 2
 dist/AION-Evolution-2.31.apk Prebuilt, signed APK (versionCode 42, versionName 2.31)
 dist/AION-Evolution-2.32.apk Prebuilt, signed APK (versionCode 43, versionName 2.32)
 dist/AION-Evolution-2.33.apk Prebuilt, signed APK (versionCode 44, versionName 2.33)
+dist/AION-Evolution-2.34.apk Prebuilt, signed APK (versionCode 45, versionName 2.34)
 build-with-engine.sh         Builds base APK and bundles the native engine
 sync_knowledge_hub.sh        Syncs exported packets to the shared Git knowledge hub
 ```
@@ -240,7 +241,7 @@ This produces `build/app.apk` with the native engine bundled under
 ## Install
 
 ```bash
-adb install -r dist/AION-Evolution-2.33.apk
+adb install -r dist/AION-Evolution-2.34.apk
 ```
 
 Then open AION Evolution and tap "Test local model" or "Start evolution cycle".
@@ -249,6 +250,10 @@ The first response takes ~30–60 s while the model loads.
 ## In-app update
 
 The service checks once per day for a newer release in `dist/latest.json` (GitHub raw). If a newer version is available it downloads the signed APK to app-private storage, verifies the SHA-256 checksum from the manifest, and launches the system installer (PackageInstaller). If "Install unknown apps" is not yet granted, Android opens the system settings page first.
+
+## Cloud-first KI (v2.34)
+
+v2.34 stellt die KI-Auswahl auf Cloud-first um: AION nutzt standardmäßig immer die Internet-/Cloud-KI. Die lokale Qwen-Engine wird nur noch im Notfall gestartet, wenn Flugmodus aktiv ist oder keine Netzwerkverbindung besteht. Dadurch bleibt die normale Evolution cloud-basiert, während die lokale KI als Offline-Notfallpfad erhalten bleibt.
 
 ## Wiederholungsfilter (v2.33)
 

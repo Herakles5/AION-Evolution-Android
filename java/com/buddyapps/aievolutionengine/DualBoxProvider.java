@@ -2,6 +2,9 @@ package com.buddyapps.aievolutionengine;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -115,6 +118,34 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
 
     public DualBoxProvider(Context context) {
         this.context = context.getApplicationContext();
+    }
+
+    private static boolean isAirplaneModeOn(Context context) {
+        try {
+            return Settings.Global.getInt(context.getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) != 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean hasNetworkConnection(Context context) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            NetworkInfo active = cm.getActiveNetworkInfo();
+            return active != null && active.isConnected();
+        } catch (Throwable t) {
+            // If we cannot determine connectivity, do not block cloud preference.
+            return true;
+        }
+    }
+
+    /**
+     * Local Qwen is only used in emergencies: airplane mode or no usable network.
+     * Otherwise AION should stay on cloud AI.
+     */
+    private static boolean allowLocalFallback(Context context) {
+        return isAirplaneModeOn(context) || !hasNetworkConnection(context);
     }
 
     public String getLastSource() {
@@ -314,6 +345,15 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
             }
         }
 
+        boolean localAllowed = allowLocalFallback(context);
+        if (!localAllowed) {
+            lastSource = "none";
+            lastDetail = "remote=" + remoteError + "; local=skipped (cloud preferred; local only in airplane mode/no network)";
+            String stored = "remote=" + remoteError + "; local=skipped (cloud preferred; local only in airplane mode/no network)";
+            recordResult(prefs, "none", "", "remote", stored);
+            throw new IOException("Cloud AI unavailable and local fallback disabled (" + stored + ")");
+        }
+
         String localError = LocalServer.ensureRunning(context);
         if (localError != null) {
             lastSource = "none";
@@ -332,8 +372,8 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
         }
         lastSource = "local";
         lastDetail = LocalServer.MODEL_NAME;
-        recordResult(prefs, "local", LocalServer.MODEL_NAME, "local llama.cpp", remoteError);
-        Log.i(TAG, "DualBox: local fallback model answered (" + LocalServer.MODEL_NAME + ")");
+        recordResult(prefs, "local", LocalServer.MODEL_NAME, "local llama.cpp (emergency fallback)", remoteError);
+        Log.i(TAG, "DualBox: local emergency fallback model answered (" + LocalServer.MODEL_NAME + ")");
         return cleanLocal;
     }
 
@@ -639,13 +679,15 @@ public class DualBoxProvider implements AionEngine.InferenceProvider {
                             .format(new Date(updated)));
         }
         if (!error.isEmpty() && "local".equals(backend)) {
-            sb.append("\nOnline fallback reason: ").append(trim(error, 130));
+            sb.append("\nEmergency local fallback reason: ").append(trim(error, 130));
         } else if (!error.isEmpty() && "none".equals(backend)) {
             sb.append("\nReason: ").append(trim(error, 170));
-            if (error.contains("Local model missing")) {
-                sb.append("\nFix: import Qwen3.5-2B-Q4_0.gguf from SD card or download it below, and/or connect Pollinations.");
+            if (error.contains("local=skipped")) {
+                sb.append("\nLocal model is disabled while network is available (cloud-first mode).");
+            } else if (error.contains("Local model missing")) {
+                sb.append("\nFix: connect/retry cloud AI. For emergencies (airplane/no network), import Qwen3.5-2B-Q4_0.gguf below.");
             } else {
-                sb.append("\nTip: connect free Pollinations account or import local model below.");
+                sb.append("\nTip: check internet/cloud key. Local Qwen is only for airplane mode/no network.");
             }
         }
         return sb.toString();

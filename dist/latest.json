@@ -1,10 +1,10 @@
 {
   "schema": "aion.apk.update.v1",
   "package": "com.buddyapps.aievolutionengine",
-  "versionCode": 44,
-  "versionName": "2.33",
-  "apk": "AION-Evolution-2.33.apk",
-  "path": "dist/AION-Evolution-2.33.apk",
-  "sha256": "a25a32ade249526336dfee811bb38cac27bed149cf327b1352a3f92bacb9d007",
-  "released": "2026-12-30"
+  "versionCode": 45,
+  "versionName": "2.34",
+  "apk": "AION-Evolution-2.34.apk",
+  "path": "dist/AION-Evolution-2.34.apk",
+  "sha256": "ab373fe0c1cec3700c029cc65d62f2294787cc06d00fb7dc3749b01b107b388e",
+  "released": "2026-12-31"
 }

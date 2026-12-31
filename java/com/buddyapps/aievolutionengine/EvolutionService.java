@@ -198,13 +198,12 @@ public class EvolutionService extends Service {
                     appendEventLog(reason);
                     Log.i(TAG, reason);
                 } else {
-                    // Dual-boxing: DualBoxProvider uses the free remote AI when online
-                    // and starts the local Qwen engine only as fallback.
+                    // Cloud-first: use remote/cloud AI whenever possible.
+                    // Local Qwen runs only as emergency fallback (airplane mode / no network).
                     if (running) {
                         boolean ranCycle = runSingleCycle(prefs);
                         if (ranCycle) {
-                            // Free the local model memory between cycles so Android does not kill
-                            // the app under memory pressure while idle.
+                            // Free local model memory between cycles (only used in emergency fallback).
                             LocalServer.stop();
                         }
                     }
